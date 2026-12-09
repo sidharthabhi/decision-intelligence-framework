@@ -4,8 +4,8 @@ Calculates per-metric scores and weighted overall score.
 Returns: (overall_score, metric_breakdown, zero_violation, red_flags)
 """
 from typing import Any, Dict, List, Optional, Tuple
-from app.services.weights import get_role_config
 
+from app.services.weights import get_role_config
 
 # ── atomic calculators ────────────────────────────────────────────────────────
 
@@ -154,9 +154,11 @@ def calculate_score(
     weights:    Dict = cfg.get("weights",   {})
     red_flag_rules: Dict = cfg.get("red_flags", {})
 
-    # enrich metrics with derived attendance_pct
+    # enrich metrics with derived percentages used by red-flag rules
     att_pct   = _attendance(metrics)
     enriched  = {**metrics, "attendance_pct": att_pct}
+    if metrics.get("sales_target") not in (None, 0) and metrics.get("sales_achieved") is not None:
+        enriched["sales_target_pct"] = _sales(metrics)
 
     # ── 1. zero-tolerance check (highest priority) ───────────────────────────
     for col, rule in red_flag_rules.items():

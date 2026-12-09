@@ -1,10 +1,10 @@
 """
 Excel Processing Service
 Stage 1  — validate file (extension, size)
-Stage 2  — parse sheets with pandas
+Stage 2  — parse sheets with openpyxl (no pandas/numpy)
 Stage 3  — validate rows (types, ranges, duplicates)
 Stage 4  — check overwrite
-Stage 5  — DB upsert (find/create employee, delete old record if overwrite)
+Stage 5  — DB upsert (find/create employee; overwrite replaces the whole month)
 Stage 6  — scoring pipeline (score → trend → confidence → suggestion)
 Stage 7  — save upload history + commit
 """
@@ -13,8 +13,8 @@ from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 import openpyxl
-import pandas as pd
 from openpyxl.styles import Alignment, Font, PatternFill
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.employee import Employee
@@ -36,16 +36,42 @@ MONTH_LABELS = {
 
 # ── validation helpers ────────────────────────────────────────────────────────
 
-def _coerce(val: Any, default: float = 0.0) -> float:
-    """Safely convert any value to float."""
+def _coerce(val: Any, default: Optional[float] = 0.0) -> Optional[float]:
+    """Safely convert any cell value to float."""
     if val is None:
         return default
-    if isinstance(val, float) and pd.isna(val):
-        return default
     try:
-        return float(val)
+        f = float(str(val).strip())
     except (ValueError, TypeError):
         return default
+    return default if f != f else f   # NaN guard
+
+
+def _text(val: Any) -> str:
+    """Cell value → clean string ('' for empty, 101.0 → '101')."""
+    if val is None:
+        return ""
+    if isinstance(val, float) and val.is_integer():
+        val = int(val)
+    return str(val).strip()
+
+
+def _read_sheet(ws) -> List[Tuple[int, Dict[str, Any]]]:
+    """Return [(excel_row_number, {normalised_header: value}), ...]."""
+    # read-only mode trusts the file's <dimension> tag, which some exporters
+    # write wrongly; without this, rows or columns are silently dropped
+    ws.reset_dimensions()
+    rows = ws.iter_rows(values_only=True)
+    header_row = next(rows, None)
+    if not header_row:
+        return []
+    headers = [_text(h).lower().replace(" ", "_") for h in header_row]
+    out: List[Tuple[int, Dict[str, Any]]] = []
+    for offset, values in enumerate(rows, start=2):
+        if values is None or all(v is None or _text(v) == "" for v in values):
+            continue
+        out.append((offset, {h: v for h, v in zip(headers, values, strict=False) if h}))
+    return out
 
 
 def _validate_file(file_bytes: bytes, filename: str, max_mb: int) -> List[str]:
@@ -61,8 +87,8 @@ def _validate_file(file_bytes: bytes, filename: str, max_mb: int) -> List[str]:
 def _validate_row(row: Dict, row_num: int) -> Tuple[bool, List[str]]:
     errors: List[str] = []
 
-    emp_id = str(row.get("employee_id", "")).strip()
-    name   = str(row.get("name",        "")).strip()
+    emp_id = _text(row.get("employee_id"))
+    name   = _text(row.get("name"))
 
     if not emp_id:
         errors.append(f"Row {row_num}: employee_id is empty.")
@@ -119,12 +145,12 @@ def process_upload(
 
     # ── Stage 2: parse Excel ──────────────────────────────────────────────────
     try:
-        xls = pd.ExcelFile(io.BytesIO(file_bytes))
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
     except Exception as e:
         return False, {}, [f"Cannot read Excel file: {e}"]
 
     valid_roles = get_roles(business_type)
-    role_sheets = [s for s in xls.sheet_names if s.lower() != "instructions"]
+    role_sheets = [s for s in wb.sheetnames if s.lower() != "instructions"]
 
     if not role_sheets:
         sample = ", ".join(
@@ -140,6 +166,10 @@ def process_upload(
     global_errors: List[str]       = []
     warnings:      List[str]       = []
     seen_ids:      Dict[str, int]  = {}
+    skip_cols = {
+        "employee_id", "name", "role",
+        "days_present", "days_assigned", "manager_rating",
+    }
 
     for sheet_name in role_sheets:
         role_key = sheet_name.strip().lower().replace(" ", "_")
@@ -153,31 +183,20 @@ def process_upload(
             continue
 
         try:
-            df = pd.read_excel(xls, sheet_name=sheet_name, dtype=str)
+            sheet_rows = _read_sheet(wb[sheet_name])
         except Exception as e:
             global_errors.append(f"Sheet '{sheet_name}': cannot read — {e}")
             continue
 
-        # normalise column names
-        df.columns = [
-            str(c).strip().lower().replace(" ", "_") for c in df.columns
-        ]
+        expected_cols = get_expected_columns(business_type, role_key)
 
-        if df.empty:
-            continue
-
-        for idx, raw_row in df.iterrows():
-            row_dict: Dict[str, Any] = {
-                str(k): v for k, v in raw_row.to_dict().items()
-            }
-            row_num = int(str(idx)) + 2   # Excel row number (1-based + header)
-
+        for row_num, row_dict in sheet_rows:
             ok, errs = _validate_row(row_dict, row_num)
             if not ok:
-                global_errors.extend(errs)
+                global_errors.extend(f"Sheet '{sheet_name}' — {e}" for e in errs)
                 continue
 
-            emp_id = str(row_dict.get("employee_id", "")).strip().upper()
+            emp_id = _text(row_dict.get("employee_id")).upper()
 
             # duplicate employee_id check across entire file
             if emp_id in seen_ids:
@@ -202,31 +221,20 @@ def process_upload(
                 "attendance_pct": att,
             }
 
-            expected_cols = get_expected_columns(business_type, role_key)
-            skip_cols = {
-                "employee_id", "name", "role",
-                "days_present", "days_assigned", "manager_rating",
-            }
             for col in expected_cols:
                 if col in skip_cols:
                     continue
                 raw_val = row_dict.get(col)
-                if raw_val is None:
-                    metrics[col] = None
-                elif isinstance(raw_val, float) and pd.isna(raw_val):
-                    metrics[col] = None
-                else:
-                    try:
-                        metrics[col] = float(str(raw_val).strip())
-                    except ValueError:
-                        metrics[col] = None
+                metrics[col] = None if _text(raw_val) == "" else _coerce(raw_val, default=None)
 
             upload_rows.append({
                 "employee_id": emp_id,
-                "name":        str(row_dict.get("name", "")).strip(),
+                "name":        _text(row_dict.get("name")),
                 "role":        role_key,
                 "metrics":     metrics,
             })
+
+    wb.close()
 
     if global_errors:
         return False, {}, global_errors
@@ -262,19 +270,35 @@ def process_upload(
     }
 
     upload_ids: set = {r["employee_id"] for r in upload_rows}
+    business_emp_ids = select(Employee.id).where(Employee.business_id == business_id)
 
-    # pre-load all employees for this business to avoid N+1 queries
-    active_employees = db.query(Employee).filter(
-        Employee.business_id == business_id,
-        Employee.status == "active",
-    ).all()
-    inactive_employees = db.query(Employee).filter(
-        Employee.business_id == business_id,
-        Employee.status == "inactive",
-    ).all()
+    # Is this the business's current month (a new latest month, or a re-upload
+    # of it)? Only then may the upload change who is active and how many months
+    # someone has been missing. Older months are back-fills: history only.
+    # Based on performance rows, not UploadHistory, because a business-type
+    # change deletes employees but keeps the upload history.
+    latest_before = (
+        db.query(func.max(MonthlyPerformance.month))
+        .filter(MonthlyPerformance.employee_id.in_(business_emp_ids))
+        .scalar()
+    )
+    is_current = latest_before is None or month_str >= latest_before
+    is_backfill = not is_current
 
-    active_map:   Dict[str, Any] = {e.employee_id: e for e in active_employees}
-    inactive_map: Dict[str, Any] = {e.employee_id: e for e in inactive_employees}
+    # Overwrite replaces the whole month, including rows for employees that the
+    # corrected file leaves out.
+    if overwrite:
+        for model in (MonthlyPerformance, Suggestion):
+            db.query(model).filter(
+                model.employee_id.in_(business_emp_ids),
+                model.month == month_str,
+            ).delete(synchronize_session=False)
+        db.flush()
+
+    employees_by_code: Dict[str, Employee] = {
+        e.employee_id: e
+        for e in db.query(Employee).filter(Employee.business_id == business_id).all()
+    }
 
     for row in upload_rows:
         emp_id:  str            = row["employee_id"]
@@ -283,33 +307,9 @@ def process_upload(
         metrics: Dict[str, Any] = row["metrics"]
 
         # ── find or create employee ───────────────────────────────────────────
-        emp: Optional[Employee] = None
+        emp: Optional[Employee] = employees_by_code.get(emp_id)
 
-        if emp_id in active_map:
-            emp = active_map[emp_id]
-            if emp.name != name:
-                summary["name_changes"].append(
-                    NameChange(
-                        employee_id=emp_id,
-                        old_name=str(emp.name),
-                        new_name=name,
-                    )
-                )
-                emp.name = name                       # type: ignore[assignment]
-            emp.role                = role            # type: ignore[assignment]
-            emp.consecutive_missing = 0               # type: ignore[assignment]
-
-        elif emp_id in inactive_map:
-            emp                     = inactive_map[emp_id]
-            emp.status              = "active"        # type: ignore[assignment]
-            emp.date_left           = None            # type: ignore[assignment]
-            emp.consecutive_missing = 0               # type: ignore[assignment]
-            emp.name                = name            # type: ignore[assignment]
-            emp.role                = role            # type: ignore[assignment]
-            summary["reactivations"].append(emp_id)
-            active_map[emp_id]      = emp
-
-        else:
+        if emp is None:
             emp = Employee(
                 business_id=business_id,
                 employee_id=emp_id,
@@ -322,105 +322,57 @@ def process_upload(
             db.add(emp)
             db.flush()   # get emp.id before creating performance record
             summary["new_employees"].append(emp_id)
-            active_map[emp_id] = emp
+            employees_by_code[emp_id] = emp
 
-        # ── delete existing records if overwrite ──────────────────────────────
-        if overwrite:
-            db.query(MonthlyPerformance).filter(
-                MonthlyPerformance.employee_id == emp.id,
-                MonthlyPerformance.month == month_str,
-            ).delete(synchronize_session=False)
+        elif is_current:
+            # name / role / status follow the current month only
+            if emp.status == "inactive":
+                emp.status    = "active"                # type: ignore[assignment]
+                emp.date_left = None                    # type: ignore[assignment]
+                summary["reactivations"].append(emp_id)
+            elif emp.name != name:
+                summary["name_changes"].append(
+                    NameChange(employee_id=emp_id, old_name=str(emp.name), new_name=name)
+                )
+            emp.name = name                             # type: ignore[assignment]
+            emp.role = role                             # type: ignore[assignment]
 
-            db.query(Suggestion).filter(
-                Suggestion.employee_id == emp.id,
-                Suggestion.month == month_str,
-            ).delete(synchronize_session=False)
-
-            db.flush()
-
-        # ── scoring ───────────────────────────────────────────────────────────
-        overall, breakdown, zero_viol, red_flags = calculate_score(
-            metrics, business_type, role
-        )
-
+        # ── score + analyse this month ────────────────────────────────────────
         perf = MonthlyPerformance(
-            employee_id=emp.id,
-            month=month_str,
-            year=year,
-            role=role,
-            metrics=metrics,
-            overall_score=overall,
-            metric_breakdown=breakdown,
+            employee_id=emp.id, month=month_str, year=year, role=role, metrics=metrics,
         )
         db.add(perf)
         db.flush()
+        _analyse_month(db, perf, business_type)
 
-        # ── trend ─────────────────────────────────────────────────────────────
-        history_records = (
-            db.query(MonthlyPerformance)
-            .filter(MonthlyPerformance.employee_id == emp.id)
-            .order_by(MonthlyPerformance.month)
-            .all()
-        )
-        history = [
-            {"month": r.month, "score": r.overall_score or 0}
-            for r in history_records
-        ]
-        trend_data     = analyze_trend(history)
-        months_tracked = len(history)
+        # a back-filled month changes the history every later month was
+        # analysed with, so re-analyse those too
+        if is_backfill:
+            later = (
+                db.query(MonthlyPerformance)
+                .filter(
+                    MonthlyPerformance.employee_id == emp.id,
+                    MonthlyPerformance.month > month_str,
+                )
+                .order_by(MonthlyPerformance.month)
+                .all()
+            )
+            for later_perf in later:
+                _analyse_month(db, later_perf, business_type)
 
-        # ── confidence ────────────────────────────────────────────────────────
-        expected_cols   = get_expected_columns(business_type, role)
-        confidence_data = calculate_confidence(
-            months_tracked=months_tracked,
-            metrics=metrics,
-            expected_columns=expected_cols,
-            volatility=trend_data.get("volatility"),
-            red_flags=red_flags,
-        )
-
-        # ── suggestion ────────────────────────────────────────────────────────
-        sug_result = generate_suggestion(
-            overall_score=overall,
-            trend=trend_data["trend"],
-            red_flags=red_flags,
-            zero_tolerance=zero_viol,
-            months_tracked=months_tracked,
-        )
-
-        explanation = build_full_explanation(
-            metrics=metrics,
-            overall_score=overall,
-            breakdown=breakdown,
-            trend_data=trend_data,
-            red_flags=red_flags,
-            confidence_data=confidence_data,
-            suggestion_result=sug_result,
-            months_tracked=months_tracked,
-        )
-
-        sug = Suggestion(
-            employee_id=emp.id,
-            month=month_str,
-            year=year,
-            suggestion=sug_result["suggestion"],
-            confidence_score=confidence_data["confidence_score"],
-            trend=trend_data["trend"],
-            explanation=explanation,
-            red_flags=red_flags if red_flags else None,
-            auto_triggered=sug_result.get("auto_triggered"),
-        )
-        db.add(sug)
         summary["total_processed"] += 1
 
-    # ── absent employees (active in DB but not in this upload) ────────────────
-    for emp_id, emp in active_map.items():
-        if emp_id not in upload_ids:
-            current_missing = int(emp.consecutive_missing or 0)
-            emp.consecutive_missing = current_missing + 1   # type: ignore[assignment]
-            summary["absent_employees"].append(emp_id)
-            if (current_missing + 1) >= 2:
-                summary["two_month_missing"].append(emp_id)
+    # ── missing-month counters (current month only) ──────────────────────────
+    if is_current:
+        db.flush()
+        counts = _recompute_missing(db, business_id)
+        for code, emp in employees_by_code.items():
+            if emp.status != "active" or code in upload_ids:
+                continue
+            missing = counts.get(emp.id, 0)
+            summary["absent_employees"].append(code)
+            if missing >= 2:
+                summary["two_month_missing"].append(code)
 
     # ── Stage 7: upload history + commit ──────────────────────────────────────
     history_rec = UploadHistory(
@@ -437,6 +389,117 @@ def process_upload(
     db.commit()
 
     return True, summary, warnings
+
+
+# ── analysis helpers ──────────────────────────────────────────────────────────
+
+def _analyse_month(db: Session, perf: MonthlyPerformance, business_type: str) -> Suggestion:
+    """Score one employee-month and (re)write its suggestion, using only the
+    history up to and including that month."""
+    overall, breakdown, zero_viol, red_flags = calculate_score(
+        perf.metrics, business_type, perf.role
+    )
+    perf.overall_score    = overall                 # type: ignore[assignment]
+    perf.metric_breakdown = breakdown               # type: ignore[assignment]
+    db.flush()
+
+    history_records = (
+        db.query(MonthlyPerformance)
+        .filter(
+            MonthlyPerformance.employee_id == perf.employee_id,
+            MonthlyPerformance.month <= perf.month,
+        )
+        .order_by(MonthlyPerformance.month)
+        .all()
+    )
+    history = [{"month": r.month, "score": r.overall_score or 0} for r in history_records]
+    trend_data     = analyze_trend(history)
+    months_tracked = len(history)
+
+    confidence_data = calculate_confidence(
+        months_tracked=months_tracked,
+        metrics=perf.metrics,
+        expected_columns=get_expected_columns(business_type, perf.role),
+        volatility=trend_data.get("volatility"),
+        red_flags=red_flags,
+    )
+    sug_result = generate_suggestion(
+        overall_score=overall,
+        trend=trend_data["trend"],
+        red_flags=red_flags,
+        zero_tolerance=zero_viol,
+        months_tracked=months_tracked,
+    )
+    explanation = build_full_explanation(
+        metrics=perf.metrics,
+        overall_score=overall,
+        breakdown=breakdown,
+        trend_data=trend_data,
+        red_flags=red_flags,
+        confidence_data=confidence_data,
+        suggestion_result=sug_result,
+        months_tracked=months_tracked,
+    )
+
+    db.query(Suggestion).filter(
+        Suggestion.employee_id == perf.employee_id,
+        Suggestion.month == perf.month,
+    ).delete(synchronize_session=False)
+    sug = Suggestion(
+        employee_id=perf.employee_id,
+        month=perf.month,
+        year=perf.year,
+        suggestion=sug_result["suggestion"],
+        confidence_score=confidence_data["confidence_score"],
+        trend=trend_data["trend"],
+        explanation=explanation,
+        red_flags=red_flags or None,
+        auto_triggered=sug_result.get("auto_triggered"),
+    )
+    db.add(sug)
+    return sug
+
+
+def _recompute_missing(db: Session, business_id: int) -> Dict[int, int]:
+    """Set consecutive_missing for every active employee from the data itself:
+    how many of the business's most recent months have no record for them.
+
+    Recomputing (rather than +1 / reset) keeps the counters right when a month
+    is re-uploaded or corrected.
+    """
+    emp_ids = select(Employee.id).where(Employee.business_id == business_id)
+    months_desc = [
+        m for (m,) in db.query(MonthlyPerformance.month)
+        .filter(MonthlyPerformance.employee_id.in_(emp_ids))
+        .distinct()
+        .order_by(MonthlyPerformance.month.desc())
+        .all()
+    ]
+    present: Dict[int, set] = {}
+    for emp_pk, month in (
+        db.query(MonthlyPerformance.employee_id, MonthlyPerformance.month)
+        .filter(MonthlyPerformance.employee_id.in_(emp_ids))
+        .all()
+    ):
+        present.setdefault(emp_pk, set()).add(month)
+
+    counts: Dict[int, int] = {}
+    active = db.query(Employee).filter(
+        Employee.business_id == business_id, Employee.status == "active"
+    ).all()
+    for emp in active:
+        mine = present.get(emp.id, set())
+        joined = f"{emp.date_joined.year}-{emp.date_joined.month:02d}" if emp.date_joined else ""
+        n = 0
+        for m in months_desc:
+            if m in mine:
+                break
+            if not mine and m < joined:
+                break      # never uploaded: don't count months before they joined
+            n += 1
+        emp.consecutive_missing = n                 # type: ignore[assignment]
+        counts[emp.id] = n
+    return counts
 
 
 # ── template generator ────────────────────────────────────────────────────────

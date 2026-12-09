@@ -1,6 +1,7 @@
+from datetime import date
+from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, field_validator
-from datetime import date, datetime
-from typing import Optional, List, Any, Dict
 
 
 class EmployeeCreate(BaseModel):
@@ -85,3 +86,27 @@ class NoteCreate(BaseModel):
         if not v.strip():
             raise ValueError("Note cannot be empty")
         return v.strip()
+
+
+class DecisionCreate(BaseModel):
+    final_decision: str
+    reason:         Optional[str] = None
+
+    @field_validator("final_decision")
+    @classmethod
+    def valid_decision(cls, v: str) -> str:
+        from app.models.decision import DECISION_OPTIONS
+        v = v.strip()
+        if v not in DECISION_OPTIONS:
+            raise ValueError(f"Decision must be one of: {', '.join(DECISION_OPTIONS)}")
+        return v
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        v = v.strip()
+        if len(v) > 1000:
+            raise ValueError("Reason must be 1000 characters or fewer")
+        return v or None

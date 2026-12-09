@@ -13,6 +13,8 @@ import HistoryModal       from '../components/HistoryModal.jsx'
 import SettingsModal      from '../components/SettingsModal.jsx'
 import AddEmployeeModal   from '../components/AddEmployeeModal.jsx'
 import { ToastContainer, toast } from '../components/Toast.jsx'
+import { Link } from 'react-router-dom'
+import { BIZ_META, SUG_CONFIG } from '../constants.js'
 
 ChartJS.register(
   ArcElement, Tooltip, Legend,
@@ -24,22 +26,6 @@ const MONTHS = [
   'January','February','March','April','May','June',
   'July','August','September','October','November','December',
 ]
-
-const BIZ_META = {
-  petrol_bunk:          { icon: '⛽', name: 'Petrol Bunk' },
-  retail_store:         { icon: '🛒', name: 'Retail Store' },
-  electronics_showroom: { icon: '📱', name: 'Electronics Showroom' },
-  pharmacy:             { icon: '💊', name: 'Pharmacy' },
-  mall_management:      { icon: '🏢', name: 'Mall Management' },
-  warehouse:            { icon: '📦', name: 'Warehouse' },
-  small_office:         { icon: '🏛️', name: 'Small Office' },
-}
-
-const SUG_CONFIG = {
-  Hike:           { color: 'text-green-600',  bg: 'hover:bg-green-50 hover:border-green-200',  dot: 'bg-green-500',  icon: '📈', badge: 'bg-green-100 text-green-700'  },
-  Retain:         { color: 'text-yellow-600', bg: 'hover:bg-yellow-50 hover:border-yellow-200',dot: 'bg-yellow-500', icon: '⚖️', badge: 'bg-yellow-100 text-yellow-700' },
-  'Under Review': { color: 'text-red-600',    bg: 'hover:bg-red-50 hover:border-red-200',      dot: 'bg-red-500',    icon: '⚠️', badge: 'bg-red-100 text-red-700'      },
-}
 
 // ── StatCard ───────────────────────────────────────────────────
 function StatCard({ icon, label, value, color, loading, delay = 0 }) {
@@ -319,6 +305,12 @@ export default function Dashboard() {
           </div>
 
           <div className="flex items-center gap-1 sm:gap-3 text-sm">
+            <Link
+              to="/analytics"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-all duration-150"
+            >
+              📊 <span className="hidden sm:inline">Analytics</span>
+            </Link>
             <button
               onClick={() => setShowHistory(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-all duration-150"

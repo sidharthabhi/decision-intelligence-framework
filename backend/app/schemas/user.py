@@ -1,7 +1,8 @@
 import re
-from pydantic import BaseModel, EmailStr, field_validator
 from datetime import datetime
 from typing import Optional
+
+from pydantic import BaseModel, EmailStr, field_validator
 
 
 class UserCreate(BaseModel):
@@ -28,6 +29,8 @@ class UserCreate(BaseModel):
             errors.append("one number")
         if not re.search(r'[!@#$%^&*(),.?":{}|<>]', v):
             errors.append("one special character")
+        if len(v.encode("utf-8")) > 72:
+            errors.append("at most 72 bytes")
         if errors:
             raise ValueError("Password must contain: " + ", ".join(errors))
         return v

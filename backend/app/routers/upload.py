@@ -1,13 +1,17 @@
 import io
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from datetime import date
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.models.business import Business
 from app.models.performance import UploadHistory
-from app.services.excel import process_upload, generate_template
+from app.services.excel import generate_template, process_upload
 from app.utils.dependencies import get_current_business
+from app.utils.http import attachment
 
 router = APIRouter(prefix="/api/v1/upload", tags=["Upload"])
 
@@ -32,10 +36,15 @@ async def upload_performance(
         raise HTTPException(status_code=400, detail="Only .xlsx files are accepted")
     if not (1 <= month <= 12):
         raise HTTPException(status_code=400, detail="Month must be between 1 and 12")
-    if not (2020 <= year <= 2030):
-        raise HTTPException(status_code=400, detail="Year must be between 2020 and 2030")
+    max_year = date.today().year + 1
+    if not (2000 <= year <= max_year):
+        raise HTTPException(status_code=400, detail=f"Year must be between 2000 and {max_year}")
 
-    file_bytes = await file.read()
+    # read at most one byte past the limit so a huge file can't fill memory
+    limit = settings.MAX_UPLOAD_MB * 1024 * 1024
+    file_bytes = await file.read(limit + 1)
+    if len(file_bytes) > limit:
+        raise HTTPException(status_code=413, detail=f"File too large (max {settings.MAX_UPLOAD_MB} MB)")
 
     success, summary, errors = process_upload(
         file_bytes=file_bytes,
@@ -46,7 +55,7 @@ async def upload_performance(
         year=year,
         overwrite=overwrite,
         db=db,
-        max_mb=5,
+        max_mb=settings.MAX_UPLOAD_MB,
     )
 
     # overwrite confirmation needed
@@ -123,7 +132,7 @@ def download_template(
     return StreamingResponse(
         io.BytesIO(excel_bytes),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=attachment(filename),
     )
 
 

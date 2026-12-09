@@ -1,8 +1,13 @@
 import axios from 'axios'
 
 // ── axios instance ────────────────────────────────────────────
+// In dev, Vite proxies /api to the backend. In production set VITE_API_URL
+// to the backend origin (e.g. https://dif-api.onrender.com) when the API is
+// hosted on a different domain from the frontend.
+const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+
 const api = axios.create({
-  baseURL: '/api/v1',
+  baseURL: `${API_ORIGIN}/api/v1`,
   timeout: 30000,
 })
 
@@ -63,6 +68,9 @@ export const employeeApi = {
   getNotes:     (id)           => api.get(`/employees/${id}/notes`),
   addNote:      (id, data)     => api.post(`/employees/${id}/notes`, data),
   deleteNote:   (id, noteId)   => api.delete(`/employees/${id}/notes/${noteId}`),
+  decisions:    (id)           => api.get(`/employees/${id}/decisions`),
+  addDecision:  (id, data)     => api.post(`/employees/${id}/decisions`, data),
+  report:       (id)           => api.get(`/employees/${id}/report.pdf`, { responseType: 'blob' }),
 }
 
 // ── upload ────────────────────────────────────────────────────
@@ -84,6 +92,20 @@ export const analyticsApi = {
   dashboard:          ()    => api.get('/analytics/dashboard'),
   employeeHistory:    (id)  => api.get(`/analytics/employee/${id}/history`),
   suggestionsSummary: ()    => api.get('/analytics/suggestions-summary'),
+  team:               ()    => api.get('/analytics/team'),
+  decisions:          (limit = 50) => api.get('/analytics/decisions', { params: { limit } }),
+}
+
+// ── helpers ───────────────────────────────────────────────────
+export function saveBlob(blob, filename) {
+  const url = window.URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.URL.revokeObjectURL(url)
 }
 
 export default api

@@ -1,10 +1,22 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './context/AuthContext.jsx'
 import { ProtectedRoute, PublicRoute } from './components/ProtectedRoute.jsx'
 import Login from './pages/Login.jsx'
 import Signup from './pages/Signup.jsx'
 import BusinessSetup from './pages/BusinessSetup.jsx'
-import Dashboard from './pages/Dashboard.jsx'
+
+// chart-heavy pages load on demand so the login page stays small
+const Dashboard     = lazy(() => import('./pages/Dashboard.jsx'))
+const TeamAnalytics = lazy(() => import('./pages/TeamAnalytics.jsx'))
+
+function PageLoader() {
+  return (
+    <div className="min-h-screen bg-slate-100 flex items-center justify-center">
+      <div className="spinner spinner-dark" style={{ width: 36, height: 36, borderWidth: 3 }} />
+    </div>
+  )
+}
 
 export default function App() {
   const { loading } = useAuth()
@@ -39,7 +51,13 @@ export default function App() {
         {/* needs auth + business */}
         <Route path="/dashboard" element={
           <ProtectedRoute requireBusiness={true}>
-            <Dashboard />
+            <Suspense fallback={<PageLoader />}><Dashboard /></Suspense>
+          </ProtectedRoute>
+        } />
+
+        <Route path="/analytics" element={
+          <ProtectedRoute requireBusiness={true}>
+            <Suspense fallback={<PageLoader />}><TeamAnalytics /></Suspense>
           </ProtectedRoute>
         } />
 

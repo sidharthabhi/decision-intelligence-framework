@@ -1,6 +1,7 @@
-from pydantic import BaseModel
 from datetime import datetime
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel
 
 
 class NameChange(BaseModel):
@@ -46,4 +47,3 @@ class DashboardStats(BaseModel):
     distribution: Dict[str, int]     # {"Hike": N, "Retain": N, "Under Review": N}
     team_trend: List[Dict[str, Any]] # [{month, average_score}, ...]
     missing_banners: List[Dict[str, Any]] # [{employee_id, name, months_missing}, ...]
-    
