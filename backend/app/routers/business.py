@@ -2,14 +2,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.user import User
 from app.models.business import Business
 from app.models.employee import Employee
+from app.models.user import User
 from app.schemas.business import (
-    BusinessCreate,
-    BusinessUpdate,
     BusinessChangeType,
+    BusinessCreate,
     BusinessResponse,
+    BusinessUpdate,
 )
 from app.utils.dependencies import get_current_user
 

@@ -1,39 +1,61 @@
-from contextlib import asynccontextmanager
+import logging
+import time
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
-from app.database import init_db
-from app.routers import auth, business, employees, upload, analytics
+from app.config import settings
+from app.database import SessionLocal
+from app.routers import analytics, auth, business, employees, upload
 
+__version__ = "2.1.0"
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # runs once on startup — creates all DB tables
-    init_db()
-    yield
-    # nothing to clean up on shutdown
-
+logging.basicConfig(
+    level=settings.LOG_LEVEL.upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("dif")
 
 app = FastAPI(
     title="Decision Intelligence Framework API",
-    description="Employee Performance Evaluation System for SMEs — v2.0",
-    version="2.0.0",
-    lifespan=lifespan,
+    description="Employee Performance Evaluation System for SMEs",
+    version=__version__,
+    # interactive docs stay on in dev, off in production
+    docs_url=None if settings.ENVIRONMENT == "production" else "/docs",
+    redoc_url=None,
 )
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",   # Vite dev server
-        "http://localhost:3000",   # fallback
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# ── request log + basic security headers ─────────────────────────────────────
+@app.middleware("http")
+async def log_and_secure(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    ms = (time.perf_counter() - start) * 1000
+    if request.url.path != "/health":
+        log.info("%s %s -> %s (%.0f ms)", request.method, request.url.path, response.status_code, ms)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    log.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
 
 # ── routers ───────────────────────────────────────────────────────────────────
 app.include_router(auth.router)
@@ -47,12 +69,21 @@ app.include_router(analytics.router)
 @app.get("/", tags=["Health"])
 def root():
     return {
-        "message": "Decision Intelligence Framework API v2.0",
-        "docs":    "/docs",
+        "message": f"Decision Intelligence Framework API v{__version__}",
         "health":  "/health",
     }
 
 
 @app.get("/health", tags=["Health"])
 def health():
-    return {"status": "healthy"}
+    """Liveness + database check, used by Docker and the hosting platform."""
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+        return {"status": "healthy", "database": "ok", "version": __version__}
+    except Exception:
+        log.exception("Health check: database unreachable")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "database": "unreachable", "version": __version__},
+        )

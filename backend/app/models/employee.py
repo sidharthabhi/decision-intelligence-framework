@@ -1,8 +1,15 @@
 from sqlalchemy import (
-    Column, Integer, String, ForeignKey,
-    DateTime, Date, func, UniqueConstraint,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import relationship
+
 from app.database import Base
 
 
@@ -26,6 +33,7 @@ class Employee(Base):
     performance_records = relationship("MonthlyPerformance", back_populates="employee", cascade="all, delete-orphan")
     suggestions         = relationship("Suggestion",         back_populates="employee", cascade="all, delete-orphan")
     owner_notes         = relationship("OwnerNote",          back_populates="employee", cascade="all, delete-orphan")
+    decisions           = relationship("Decision",           back_populates="employee", cascade="all, delete-orphan")
 
     # employee_id must be unique within the same business
     __table_args__ = (

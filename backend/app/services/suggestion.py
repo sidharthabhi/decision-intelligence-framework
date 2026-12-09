@@ -3,7 +3,6 @@ Suggestion Generator + Explanation Builder
 """
 from typing import Any, Dict, List, Optional
 
-
 # ── core suggestion logic ─────────────────────────────────────────────────────
 
 def generate_suggestion(

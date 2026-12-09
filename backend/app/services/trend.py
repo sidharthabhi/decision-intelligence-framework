@@ -2,7 +2,10 @@
 Trend Analyzer — pure Python, no numpy required.
 Uses simple OLS linear regression.
 """
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
+
+# above this % swing the scores are too erratic to call a direction
+VOLATILITY_LIMIT = 20.0
 
 
 def _slope(scores: List[float]) -> float:
@@ -77,18 +80,19 @@ def analyze_trend(performance_history: List[Dict[str, Any]]) -> Dict[str, Any]:
         }
 
     slope = round(_slope(scores), 2)
-    vol   = _volatility(scores[-3:])
+    # Use the calmer of recent vs all-time volatility so one noisy month in a
+    # short history doesn't block a valid trend (e.g. 4 months of data).
+    vol   = min(_volatility(scores[-3:]), _volatility(scores))
 
-    if vol > 15:
+    if vol > VOLATILITY_LIMIT:
         trend = "Insufficient Data"
     elif slope > 0.5 and current > avg_3month:
         trend = "Improving"
     elif slope < -0.5 and current < avg_3month:
         trend = "Declining"
-    elif abs(slope) <= 0.5 or vol < 10:
-        trend = "Stable"
     else:
-        trend = "Insufficient Data"
+        # ambiguous cases default to Stable rather than Insufficient Data
+        trend = "Stable"
 
     change_pct = round(((current - avg_3month) / avg_3month) * 100, 1) if avg_3month else 0.0
 

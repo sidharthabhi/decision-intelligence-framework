@@ -1,7 +1,7 @@
 """
 Excel Processing Service
 Stage 1  — validate file (extension, size)
-Stage 2  — parse sheets with pandas
+Stage 2  — parse sheets with openpyxl (no pandas/numpy)
 Stage 3  — validate rows (types, ranges, duplicates)
 Stage 4  — check overwrite
 Stage 5  — DB upsert (find/create employee, delete old record if overwrite)
@@ -13,8 +13,8 @@ from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 import openpyxl
-import pandas as pd
 from openpyxl.styles import Alignment, Font, PatternFill
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.employee import Employee
@@ -36,16 +36,39 @@ MONTH_LABELS = {
 
 # ── validation helpers ────────────────────────────────────────────────────────
 
-def _coerce(val: Any, default: float = 0.0) -> float:
-    """Safely convert any value to float."""
+def _coerce(val: Any, default: Optional[float] = 0.0) -> Optional[float]:
+    """Safely convert any cell value to float."""
     if val is None:
         return default
-    if isinstance(val, float) and pd.isna(val):
-        return default
     try:
-        return float(val)
+        f = float(str(val).strip())
     except (ValueError, TypeError):
         return default
+    return default if f != f else f   # NaN guard
+
+
+def _text(val: Any) -> str:
+    """Cell value → clean string ('' for empty, 101.0 → '101')."""
+    if val is None:
+        return ""
+    if isinstance(val, float) and val.is_integer():
+        val = int(val)
+    return str(val).strip()
+
+
+def _read_sheet(ws) -> List[Tuple[int, Dict[str, Any]]]:
+    """Return [(excel_row_number, {normalised_header: value}), ...]."""
+    rows = ws.iter_rows(values_only=True)
+    header_row = next(rows, None)
+    if not header_row:
+        return []
+    headers = [_text(h).lower().replace(" ", "_") for h in header_row]
+    out: List[Tuple[int, Dict[str, Any]]] = []
+    for offset, values in enumerate(rows, start=2):
+        if values is None or all(v is None or _text(v) == "" for v in values):
+            continue
+        out.append((offset, {h: v for h, v in zip(headers, values, strict=False) if h}))
+    return out
 
 
 def _validate_file(file_bytes: bytes, filename: str, max_mb: int) -> List[str]:
@@ -61,8 +84,8 @@ def _validate_file(file_bytes: bytes, filename: str, max_mb: int) -> List[str]:
 def _validate_row(row: Dict, row_num: int) -> Tuple[bool, List[str]]:
     errors: List[str] = []
 
-    emp_id = str(row.get("employee_id", "")).strip()
-    name   = str(row.get("name",        "")).strip()
+    emp_id = _text(row.get("employee_id"))
+    name   = _text(row.get("name"))
 
     if not emp_id:
         errors.append(f"Row {row_num}: employee_id is empty.")
@@ -119,12 +142,12 @@ def process_upload(
 
     # ── Stage 2: parse Excel ──────────────────────────────────────────────────
     try:
-        xls = pd.ExcelFile(io.BytesIO(file_bytes))
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
     except Exception as e:
         return False, {}, [f"Cannot read Excel file: {e}"]
 
     valid_roles = get_roles(business_type)
-    role_sheets = [s for s in xls.sheet_names if s.lower() != "instructions"]
+    role_sheets = [s for s in wb.sheetnames if s.lower() != "instructions"]
 
     if not role_sheets:
         sample = ", ".join(
@@ -140,6 +163,10 @@ def process_upload(
     global_errors: List[str]       = []
     warnings:      List[str]       = []
     seen_ids:      Dict[str, int]  = {}
+    skip_cols = {
+        "employee_id", "name", "role",
+        "days_present", "days_assigned", "manager_rating",
+    }
 
     for sheet_name in role_sheets:
         role_key = sheet_name.strip().lower().replace(" ", "_")
@@ -153,31 +180,20 @@ def process_upload(
             continue
 
         try:
-            df = pd.read_excel(xls, sheet_name=sheet_name, dtype=str)
+            sheet_rows = _read_sheet(wb[sheet_name])
         except Exception as e:
             global_errors.append(f"Sheet '{sheet_name}': cannot read — {e}")
             continue
 
-        # normalise column names
-        df.columns = [
-            str(c).strip().lower().replace(" ", "_") for c in df.columns
-        ]
+        expected_cols = get_expected_columns(business_type, role_key)
 
-        if df.empty:
-            continue
-
-        for idx, raw_row in df.iterrows():
-            row_dict: Dict[str, Any] = {
-                str(k): v for k, v in raw_row.to_dict().items()
-            }
-            row_num = int(str(idx)) + 2   # Excel row number (1-based + header)
-
+        for row_num, row_dict in sheet_rows:
             ok, errs = _validate_row(row_dict, row_num)
             if not ok:
-                global_errors.extend(errs)
+                global_errors.extend(f"Sheet '{sheet_name}' — {e}" for e in errs)
                 continue
 
-            emp_id = str(row_dict.get("employee_id", "")).strip().upper()
+            emp_id = _text(row_dict.get("employee_id")).upper()
 
             # duplicate employee_id check across entire file
             if emp_id in seen_ids:
@@ -202,31 +218,20 @@ def process_upload(
                 "attendance_pct": att,
             }
 
-            expected_cols = get_expected_columns(business_type, role_key)
-            skip_cols = {
-                "employee_id", "name", "role",
-                "days_present", "days_assigned", "manager_rating",
-            }
             for col in expected_cols:
                 if col in skip_cols:
                     continue
                 raw_val = row_dict.get(col)
-                if raw_val is None:
-                    metrics[col] = None
-                elif isinstance(raw_val, float) and pd.isna(raw_val):
-                    metrics[col] = None
-                else:
-                    try:
-                        metrics[col] = float(str(raw_val).strip())
-                    except ValueError:
-                        metrics[col] = None
+                metrics[col] = None if _text(raw_val) == "" else _coerce(raw_val, default=None)
 
             upload_rows.append({
                 "employee_id": emp_id,
-                "name":        str(row_dict.get("name", "")).strip(),
+                "name":        _text(row_dict.get("name")),
                 "role":        role_key,
                 "metrics":     metrics,
             })
+
+    wb.close()
 
     if global_errors:
         return False, {}, global_errors
@@ -263,6 +268,16 @@ def process_upload(
 
     upload_ids: set = {r["employee_id"] for r in upload_rows}
 
+    # Missing-month counters only move forward when this upload is a NEW latest
+    # month. Back-filling an old month or re-uploading the same month must not
+    # bump (or reset) them a second time.
+    latest_before = (
+        db.query(func.max(UploadHistory.month))
+        .filter(UploadHistory.business_id == business_id)
+        .scalar()
+    )
+    is_new_latest = latest_before is None or month_str > latest_before
+
     # pre-load all employees for this business to avoid N+1 queries
     active_employees = db.query(Employee).filter(
         Employee.business_id == business_id,
@@ -297,7 +312,8 @@ def process_upload(
                 )
                 emp.name = name                       # type: ignore[assignment]
             emp.role                = role            # type: ignore[assignment]
-            emp.consecutive_missing = 0               # type: ignore[assignment]
+            if is_new_latest:
+                emp.consecutive_missing = 0           # type: ignore[assignment]
 
         elif emp_id in inactive_map:
             emp                     = inactive_map[emp_id]
@@ -356,9 +372,14 @@ def process_upload(
         db.flush()
 
         # ── trend ─────────────────────────────────────────────────────────────
+        # only months up to the one being uploaded — a back-filled month
+        # must not "see" the future
         history_records = (
             db.query(MonthlyPerformance)
-            .filter(MonthlyPerformance.employee_id == emp.id)
+            .filter(
+                MonthlyPerformance.employee_id == emp.id,
+                MonthlyPerformance.month <= month_str,
+            )
             .order_by(MonthlyPerformance.month)
             .all()
         )
@@ -415,7 +436,7 @@ def process_upload(
 
     # ── absent employees (active in DB but not in this upload) ────────────────
     for emp_id, emp in active_map.items():
-        if emp_id not in upload_ids:
+        if emp_id not in upload_ids and is_new_latest:
             current_missing = int(emp.consecutive_missing or 0)
             emp.consecutive_missing = current_missing + 1   # type: ignore[assignment]
             summary["absent_employees"].append(emp_id)

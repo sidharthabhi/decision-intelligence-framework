@@ -1,25 +1,27 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.user import User
-from app.schemas.user import UserCreate, UserLogin, UserResponse, Token, TokenRefresh, UserUpdate
+from app.schemas.user import Token, TokenRefresh, UserCreate, UserLogin, UserResponse, UserUpdate
+from app.utils.dependencies import get_current_user
 from app.utils.security import (
-    get_password_hash,
-    verify_password,
     create_access_token,
     create_refresh_token,
     decode_token,
+    get_password_hash,
+    verify_password,
 )
-from app.utils.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
 
 @router.post("/signup", response_model=Token, status_code=status.HTTP_201_CREATED)
 def signup(data: UserCreate, db: Session = Depends(get_db)):
-    # check duplicate email
-    if db.query(User).filter(User.email == data.email).first():
+    email = data.email.lower()
+    # check duplicate email (case-insensitive)
+    if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered",
@@ -27,7 +29,7 @@ def signup(data: UserCreate, db: Session = Depends(get_db)):
 
     user = User(
         full_name=data.full_name,
-        email=data.email,
+        email=email,
         hashed_password=get_password_hash(data.password),
     )
     db.add(user)
@@ -42,7 +44,7 @@ def signup(data: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=Token)
 def login(data: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == data.email).first()
+    user = db.query(User).filter(func.lower(User.email) == data.email.lower()).first()
 
     if not user or not verify_password(data.password, user.hashed_password):
         raise HTTPException(
@@ -62,7 +64,7 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
 
 
 @router.post("/refresh", response_model=Token)
-def refresh(body: TokenRefresh):
+def refresh(body: TokenRefresh, db: Session = Depends(get_db)):
     payload = decode_token(body.refresh_token)
 
     if not payload or payload.get("type") != "refresh":
@@ -72,6 +74,12 @@ def refresh(body: TokenRefresh):
         )
 
     user_id = payload.get("sub")
+    user = db.get(User, int(user_id)) if user_id and str(user_id).isdigit() else None
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found or inactive",
+        )
     return Token(
         access_token=create_access_token({"sub": user_id}),
         refresh_token=create_refresh_token({"sub": user_id}),
