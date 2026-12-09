@@ -1,0 +1,45 @@
+# One command to run the whole stack:
+#   docker compose up --build
+# then open http://localhost:8080  (demo login: raj@example.com / SecurePass123!)
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dif
+      POSTGRES_PASSWORD: dif
+      POSTGRES_DB: dif
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dif"]
+      interval: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql://dif:dif@db:5432/dif
+      SECRET_KEY: ${SECRET_KEY:-local-dev-secret-change-me-before-deploying}
+      CORS_ORIGINS: http://localhost:8080
+      SEED_DEMO: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 20
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
+volumes:
+  pgdata:
