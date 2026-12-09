@@ -6,8 +6,7 @@ import {
   CategoryScale, LinearScale,
   Filler, Tooltip, Legend,
 } from 'chart.js'
-import { employeeApi } from '../services/api.js'
-import { useAuth } from '../context/AuthContext.jsx'
+import { employeeApi, saveBlob } from '../services/api.js'
 import { toast } from './Toast.jsx'
 
 ChartJS.register(
@@ -67,6 +66,132 @@ function ConfidenceBar({ value }) {
   )
 }
 
+// ── DecisionLog ───────────────────────────────────────────────
+// The system only advises. This records what the owner actually decided,
+// and asks for a reason whenever they go against the suggestion.
+function DecisionLog({ emp, onSaved }) {
+  const systemSug = emp.current_suggestion
+  const options   = emp.decision_options || ['Hike', 'Retain', 'Under Review']
+  const [open,    setOpen]    = useState(false)
+  const [choice,  setChoice]  = useState(systemSug || options[0])
+  const [reason,  setReason]  = useState('')
+  const [saving,  setSaving]  = useState(false)
+
+  const overriding = Boolean(systemSug) && choice !== systemSug
+  const canSave    = !saving && (!overriding || reason.trim().length > 0)
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      await employeeApi.addDecision(emp.employee_id, {
+        final_decision: choice,
+        reason: reason.trim() || null,
+      })
+      toast.success('Decision recorded')
+      setOpen(false)
+      setReason('')
+      onSaved()
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Failed to record decision')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const decisions = emp.decisions || []
+
+  return (
+    <div className="card p-4">
+      <div className="flex items-center justify-between mb-3">
+        <p className="text-sm font-semibold text-gray-900">
+          Decision Log ({decisions.length})
+        </p>
+        {!open && (
+          <button onClick={() => setOpen(true)} className="btn btn-primary text-xs px-3 py-1.5">
+            ✍️ Record Decision
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <div className="mb-4 bg-slate-50 border border-slate-200 rounded-xl p-4 animate-slide-down">
+          <p className="text-xs text-gray-500 mb-3">
+            {systemSug
+              ? <>The system suggests <strong className="text-gray-800">{systemSug}</strong>. What did you decide?</>
+              : 'No system suggestion yet. Record what you decided.'}
+          </p>
+          <div className="flex flex-wrap gap-2 mb-3">
+            {options.map(o => (
+              <button
+                key={o}
+                type="button"
+                onClick={() => setChoice(o)}
+                className={`text-xs px-3 py-1.5 rounded-full border font-medium transition-all duration-150 ${
+                  choice === o
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                    : 'bg-white text-gray-600 border-gray-200 hover:border-blue-300'
+                }`}
+              >
+                {o}{o === systemSug ? ' ✓' : ''}
+              </button>
+            ))}
+          </div>
+
+          <textarea
+            value={reason}
+            onChange={e => setReason(e.target.value)}
+            rows={2}
+            maxLength={1000}
+            placeholder={overriding ? 'Why are you going against the suggestion? (required)' : 'Reason (optional)'}
+            className={`input resize-none mb-1 ${overriding && !reason.trim() ? 'border-amber-400' : ''}`}
+          />
+          {overriding && (
+            <p className="text-xs text-amber-700 mb-3 animate-slide-down">
+              You're overriding the system — a short reason keeps the record fair and reviewable.
+            </p>
+          )}
+          <div className="flex gap-2 mt-2">
+            <button onClick={save} disabled={!canSave} className="btn btn-primary text-xs flex-1">
+              {saving ? 'Saving...' : 'Save Decision'}
+            </button>
+            <button onClick={() => { setOpen(false); setReason('') }} className="btn btn-secondary text-xs flex-1">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {decisions.length === 0 ? (
+        !open && <p className="text-sm text-gray-400 text-center py-3">No decisions recorded yet</p>
+      ) : (
+        <ol className="border-l-2 border-slate-200 ml-2 space-y-3">
+          {decisions.map((d, i) => (
+            <li key={d.id} className="relative pl-4 animate-fade-in" style={{ animationDelay: `${i * 40}ms` }}>
+              <span className={`absolute -left-[7px] top-1.5 w-3 h-3 rounded-full ring-2 ring-white ${d.is_override ? 'bg-amber-500' : 'bg-blue-500'}`} />
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-semibold text-gray-900">{d.final_decision}</span>
+                {d.is_override ? (
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium">
+                    override · system said {d.system_suggestion}
+                  </span>
+                ) : d.system_suggestion ? (
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium">
+                    agreed with system
+                  </span>
+                ) : null}
+              </div>
+              {d.reason && <p className="text-sm text-gray-600 mt-0.5">{d.reason}</p>}
+              <p className="text-xs text-gray-400 mt-0.5">
+                {new Date(d.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}
+
 // ── main component ────────────────────────────────────────────
 export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
   const [emp,       setEmp]       = useState(null)
@@ -78,6 +203,25 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
   const [editName,  setEditName]  = useState('')
   const [editRole,  setEditRole]  = useState('')
   const [saving,    setSaving]    = useState(false)
+  const [downloading, setDownloading] = useState(false)
+
+  const reload = async () => {
+    const r = await employeeApi.get(emp.employee_id)
+    setEmp(r.data)
+  }
+
+  const handleDownloadReport = async () => {
+    setDownloading(true)
+    try {
+      const res = await employeeApi.report(emp.employee_id)
+      saveBlob(res.data, `${emp.employee_id}_performance_report.pdf`)
+      toast.success('Report downloaded')
+    } catch {
+      toast.error('Could not generate the report')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   useEffect(() => {
     if (!employeeId) return
@@ -176,22 +320,6 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
       fill: true,
       pointRadius: 5,
       pointBackgroundColor: '#22c55e',
-    }],
-  }
-
-  // metric breakdown bar chart
-  const breakdownEntries = Object.entries(exp?.confidence_detail?.penalties || {})
-  const barChartData = {
-    labels: breakdownEntries.map(([k]) => k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())),
-    datasets: [{
-      label: 'Score',
-      data: [
-        emp?.current_score || 0,
-        trend?.avg_3month || 0,
-        trend?.avg_score  || 0,
-      ],
-      backgroundColor: ['#3b82f6','#f59e0b','#94a3b8'],
-      borderRadius: 6,
     }],
   }
 
@@ -416,6 +544,9 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
                 </div>
               )}
 
+              {/* ── decision log ───────────────────────────────── */}
+              <DecisionLog emp={emp} onSaved={() => { reload(); onUpdate() }} />
+
               {/* ── auto note ──────────────────────────────────── */}
               {emp.auto_note && (
                 <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
@@ -551,7 +682,14 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
               onClick={() => setEditMode(true)}
               className="btn btn-secondary flex-1"
             >
-              ✏️ Edit Employee
+              ✏️ Edit
+            </button>
+            <button
+              onClick={handleDownloadReport}
+              disabled={downloading}
+              className="btn btn-secondary flex-1"
+            >
+              {downloading ? <span className="spinner spinner-dark" style={{ width: 14, height: 14 }} /> : '📄'} PDF Report
             </button>
             {emp.status === 'active' && (
               <button
