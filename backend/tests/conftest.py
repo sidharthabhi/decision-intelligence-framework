@@ -1,10 +1,11 @@
 import io
 import os
 
-# must be set before the app (and its settings) is imported
-os.environ.setdefault(
-    "DATABASE_URL",
-    os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/dif_test"),
+# Must be set before the app (and its settings) is imported. Always overwrite
+# DATABASE_URL: the suite drops every table, so it must never run against a
+# database that happens to be exported in the shell.
+os.environ["DATABASE_URL"] = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/dif_test"
 )
 os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-that-is-long-enough-for-hs256")

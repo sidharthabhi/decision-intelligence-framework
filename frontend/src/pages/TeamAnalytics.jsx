@@ -178,12 +178,12 @@ export default function TeamAnalytics() {
             {/* ── KPIs ───────────────────────────────────────── */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <Kpi
-                label="Team average"
+                label="Team average (latest month)"
                 value={latest ? latest.average_score.toFixed(1) : '—'}
                 sub={latest ? `${latest.month} · ${latest.employees} employees` : 'No data'}
               />
               <Kpi
-                label="Month over month"
+                label="Change vs previous month"
                 value={mom ? `${mom.change > 0 ? '+' : ''}${mom.change.toFixed(1)}` : '—'}
                 tone={!mom ? 'text-gray-400' : mom.change >= 0 ? 'text-green-600' : 'text-red-600'}
                 sub={mom ? `${mom.previous_month} → ${mom.latest_month}` : 'Needs 2 months of data'}

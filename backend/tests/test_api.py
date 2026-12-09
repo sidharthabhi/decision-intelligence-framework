@@ -236,3 +236,89 @@ def test_team_trend_keeps_most_recent_twelve_months(client, owner):
     trend = client.get(f"{API}/analytics/dashboard", headers=owner).json()["team_trend"]
     assert len(trend) == 12
     assert trend[0]["month_str"] == "2025-03" and trend[-1]["month_str"] == "2026-02"
+
+
+# ── regressions from the v2.1 review ─────────────────────────────────────────
+
+def _with_bad_dimension(xlsx: bytes, ref: str = "A1") -> bytes:
+    """Rewrite every sheet's <dimension ref=...> the way buggy exporters do."""
+    import re
+    import zipfile
+    src, out = zipfile.ZipFile(io.BytesIO(xlsx)), io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename.startswith("xl/worksheets/sheet"):
+                data = re.sub(rb'<dimension ref="[^"]*"', f'<dimension ref="{ref}"'.encode(), data)
+            dst.writestr(item, data)
+    return out.getvalue()
+
+
+def test_wrong_dimension_tag_does_not_drop_rows(client, owner):
+    from tests.conftest import make_xlsx
+    data = _with_bad_dimension(make_xlsx({"Fuel Attendant": [attendant("EMP001"), attendant("EMP002", "Sita")]}))
+    r = client.post(f"{API}/upload", data={"month": "1", "year": "2026"},
+                    files={"file": ("x.xlsx", data, "application/octet-stream")}, headers=owner)
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["total_processed"] == 2
+    emp = client.get(f"{API}/employees/EMP001", headers=owner).json()
+    assert emp["current_score"] > 90   # metric columns were read, not defaulted
+
+
+def test_corrected_reupload_fixes_missing_counters(client, owner):
+    upload(client, owner, [attendant("EMP001"), attendant("EMP002", "Sita")], month=1)
+    upload(client, owner, [attendant("EMP001")], month=2)                       # EMP002 missing
+    upload(client, owner, [attendant("EMP001"), attendant("EMP002", "Sita")], month=2, overwrite=True)
+    assert client.get(f"{API}/analytics/dashboard", headers=owner).json()["missing_banners"] == []
+    # corrected again, now without EMP001: their Feb row is replaced and they count as missing
+    r = upload(client, owner, [attendant("EMP002", "Sita")], month=2, overwrite=True)
+    assert r.json()["summary"]["absent_employees"] == ["EMP001"]
+    banners = client.get(f"{API}/analytics/dashboard", headers=owner).json()["missing_banners"]
+    assert [b["employee_id"] for b in banners] == ["EMP001"]
+
+
+def test_backfill_does_not_reactivate_leavers(client, owner):
+    upload(client, owner, [attendant("EMP001"), attendant("EMP002", "Sita")], month=3)
+    client.post(f"{API}/employees/EMP002/inactive", headers=owner)
+    r = upload(client, owner, [attendant("EMP001"), attendant("EMP002", "Sita")], month=1)
+    assert r.json()["summary"]["reactivations"] == []
+    inactive = client.get(f"{API}/employees", params={"status": "inactive"}, headers=owner).json()
+    assert [e["employee_id"] for e in inactive] == ["EMP002"]
+
+
+def test_current_month_upload_reactivates(client, owner):
+    upload(client, owner, [attendant("EMP001")], month=1)
+    client.post(f"{API}/employees/EMP001/inactive", headers=owner)
+    r = upload(client, owner, [attendant("EMP001")], month=2)
+    assert r.json()["summary"]["reactivations"] == ["EMP001"]
+
+
+def test_backfill_reanalyses_later_months(client, owner):
+    upload(client, owner, [attendant(present=23)], month=2)
+    upload(client, owner, [attendant(present=26)], month=3)
+    before = client.get(f"{API}/employees/EMP001", headers=owner).json()
+    assert before["current_trend"] == "Insufficient Data"
+    upload(client, owner, [attendant(present=20)], month=1)      # back-fill January
+    after = client.get(f"{API}/employees/EMP001", headers=owner).json()
+    assert after["current_trend"] == "Improving"
+    assert after["suggestion_detail"]["explanation"]["months_tracked"] == 3
+    assert after["suggestion_detail"]["month"] == "2026-03"
+
+
+def test_counters_work_after_business_type_change(client, owner):
+    upload(client, owner, [attendant("EMP001")], month=5)
+    client.post(f"{API}/business/change-type", json={"new_type": "petrol_bunk", "confirmation": "DELETE"}, headers=owner)
+    upload(client, owner, [attendant("EMP010"), attendant("EMP011", "Sita")], month=2)
+    r = upload(client, owner, [attendant("EMP010")], month=3)
+    assert r.json()["summary"]["absent_employees"] == ["EMP011"]
+
+
+def test_pdf_handles_long_reasons_and_odd_ids(client, owner):
+    upload(client, owner, [attendant('EMP"9', "Ravi ₹ Teja")], month=1)
+    client.post(f"{API}/employees/EMP%229/decisions",
+                json={"final_decision": "Hike", "reason": "Long reason " * 60}, headers=owner)
+    r = client.get(f"{API}/employees/EMP%229/report.pdf", headers=owner)
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    cd = r.headers["content-disposition"]
+    assert 'filename="EMP_9_performance_report.pdf"' in cd
+    assert "filename*=UTF-8''EMP%229_performance_report.pdf" in cd

@@ -27,13 +27,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_production_secrets(self) -> "Settings":
-        if self.ENVIRONMENT == "production":
+        self.ENVIRONMENT = self.ENVIRONMENT.strip().lower()
+        if self.is_production:
             if self.SECRET_KEY == DEFAULT_SECRET or len(self.SECRET_KEY) < 32:
                 raise ValueError(
                     "SECRET_KEY must be set to a random string of at least 32 "
                     "characters when ENVIRONMENT=production"
                 )
         return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT == "production"
 
     @cached_property
     def cors_origins(self) -> List[str]:

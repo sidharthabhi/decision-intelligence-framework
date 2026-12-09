@@ -11,6 +11,7 @@ from app.models.business import Business
 from app.models.performance import UploadHistory
 from app.services.excel import generate_template, process_upload
 from app.utils.dependencies import get_current_business
+from app.utils.http import attachment
 
 router = APIRouter(prefix="/api/v1/upload", tags=["Upload"])
 
@@ -131,7 +132,7 @@ def download_template(
     return StreamingResponse(
         io.BytesIO(excel_bytes),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=attachment(filename),
     )
 
 

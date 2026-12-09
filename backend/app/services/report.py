@@ -4,10 +4,14 @@ Built from the same dict that the employee detail endpoint returns, so the
 PDF and the UI panel never disagree.
 """
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List
 
-from fpdf import FPDF
+from fpdf import FPDF, FontFace
 from fpdf.enums import XPos, YPos
+
+FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+FONT = "DejaVu"   # Unicode TTF: ₹, accents, curly quotes etc. render correctly
 
 BLUE = (37, 99, 235)
 GREY = (100, 116, 139)
@@ -19,18 +23,15 @@ SUG_COLOURS = {
     "Under Review": (220, 38, 38),
 }
 
-# core PDF fonts are latin-1 only
-_REPLACE = {
-    "—": "-", "–": "-", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "...",
-    "↗": "up", "↘": "down", "→": "flat", "✓": "", "⚠️": "", "⚠": "", "•": "-",
-}
+# symbols the font lacks (emoji) or that read better as words
+_REPLACE = {"↗": "up", "↘": "down", "→": "flat", "✓": "", "⚠️": "", "⚠": ""}
 
 
 def _safe(text: Any) -> str:
     s = "" if text is None else str(text)
     for k, v in _REPLACE.items():
         s = s.replace(k, v)
-    return s.encode("latin-1", errors="replace").decode("latin-1").strip()
+    return s.strip()
 
 
 def _title(s: str) -> str:
@@ -43,12 +44,15 @@ class _Report(FPDF):
         self.business_name = business_name
         self.set_auto_page_break(auto=True, margin=18)
         self.set_margins(15, 15, 15)
+        self.add_font(FONT, "", str(FONT_DIR / "DejaVuSans.ttf"))
+        self.add_font(FONT, "B", str(FONT_DIR / "DejaVuSans-Bold.ttf"))
+        self.add_font(FONT, "I", str(FONT_DIR / "DejaVuSans-Oblique.ttf"))
 
     def header(self):
-        self.set_font("Helvetica", "B", 9)
+        self.set_font(FONT, "B", 9)
         self.set_text_color(*BLUE)
         self.cell(0, 6, "DECISION INTELLIGENCE FRAMEWORK", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        self.set_font("Helvetica", "", 8)
+        self.set_font(FONT, "", 8)
         self.set_text_color(*GREY)
         self.cell(0, 4, _safe(f"{self.business_name}  |  generated {datetime.now():%d %b %Y}"),
                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
@@ -58,7 +62,7 @@ class _Report(FPDF):
 
     def footer(self):
         self.set_y(-14)
-        self.set_font("Helvetica", "I", 7)
+        self.set_font(FONT, "I", 7)
         self.set_text_color(*GREY)
         self.multi_cell(
             0, 3.5,
@@ -70,10 +74,10 @@ class _Report(FPDF):
     # ── building blocks ──────────────────────────────────────────────────────
     def section(self, label: str):
         self.ln(3)
-        self.set_font("Helvetica", "B", 11)
+        self.set_font(FONT, "B", 11)
         self.set_text_color(*DARK)
         self.cell(0, 7, _safe(label), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-        self.set_font("Helvetica", "", 9.5)
+        self.set_font(FONT, "", 9.5)
 
     def bullets(self, items: List[str], empty: str = "None"):
         self.set_text_color(*DARK)
@@ -84,19 +88,22 @@ class _Report(FPDF):
         for item in items:
             self.multi_cell(0, 5, "-  " + _safe(item), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    def table(self, headers: List[str], rows: List[List[str]], widths: List[float]):
-        self.set_font("Helvetica", "B", 8.5)
-        self.set_fill_color(*LIGHT)
-        self.set_text_color(*GREY)
-        for h, w in zip(headers, widths, strict=False):
-            self.cell(w, 6, _safe(h), border=0, fill=True)
-        self.ln()
-        self.set_font("Helvetica", "", 8.5)
+    def data_table(self, headers: List[str], rows: List[List[str]], widths: List[float]):
+        """Table whose cells wrap, so long text is never cut off."""
+        self.set_font(FONT, "", 8.5)
         self.set_text_color(*DARK)
-        for row in rows:
-            for val, w in zip(row, widths, strict=False):
-                self.cell(w, 5.5, _safe(val)[:60])
-            self.ln()
+        self.set_fill_color(255, 255, 255)   # don't inherit the bar chart's fill
+        head = FontFace(emphasis="BOLD", color=GREY, fill_color=LIGHT)
+        with self.table(  # fpdf2 table API
+            col_widths=widths, width=sum(widths), align="LEFT",
+            headings_style=head, line_height=5, padding=1.2,
+            borders_layout="HORIZONTAL_LINES", first_row_as_headings=True,
+            cell_fill_mode="NONE", text_align="LEFT",
+        ) as t:
+            t.row([_safe(h) for h in headers])
+            for r in rows:
+                t.row([_safe(v) for v in r])
+        self.ln(1)
 
     def score_bars(self, history: List[Dict[str, Any]]):
         """Tiny bar chart of monthly scores (last 12)."""
@@ -107,7 +114,7 @@ class _Report(FPDF):
         bar_w = min(12, 170 / len(data) - 2)
         self.set_draw_color(226, 232, 240)
         self.line(x0, y0 + h, x0 + 180, y0 + h)
-        self.set_font("Helvetica", "", 6.5)
+        self.set_font(FONT, "", 6.5)
         for i, rec in enumerate(data):
             score = float(rec.get("score") or 0)
             bh = h * max(0.0, min(score, 100.0)) / 100
@@ -128,10 +135,10 @@ def build_employee_report(detail: Dict[str, Any], business_name: str) -> bytes:
     pdf.add_page()
 
     # ── identity ─────────────────────────────────────────────────────────────
-    pdf.set_font("Helvetica", "B", 18)
+    pdf.set_font(FONT, "B", 18)
     pdf.set_text_color(*DARK)
     pdf.cell(0, 9, _safe(detail.get("name")), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_font(FONT, "", 9.5)
     pdf.set_text_color(*GREY)
     pdf.cell(
         0, 5,
@@ -155,12 +162,12 @@ def build_employee_report(detail: Dict[str, Any], business_name: str) -> bytes:
     pdf.set_fill_color(*LIGHT)
     pdf.rect(15, y, 180, 22, style="F")
     pdf.set_xy(19, y + 3)
-    pdf.set_font("Helvetica", "", 7.5)
+    pdf.set_font(FONT, "", 7.5)
     pdf.set_text_color(*GREY)
     for label, x in (("SYSTEM SUGGESTION", 19), ("SCORE", 85), ("CONFIDENCE", 120), ("TREND", 155)):
         pdf.set_xy(x, y + 3)
         pdf.cell(30, 4, label)
-    pdf.set_font("Helvetica", "B", 14)
+    pdf.set_font(FONT, "B", 14)
     pdf.set_xy(19, y + 9)
     pdf.set_text_color(*SUG_COLOURS.get(sug, DARK))
     pdf.cell(60, 8, _safe(sug.upper()))
@@ -170,12 +177,12 @@ def build_employee_report(detail: Dict[str, Any], business_name: str) -> bytes:
     pdf.set_xy(120, y + 9)
     pdf.cell(30, 8, f"{conf:.0f}%" if isinstance(conf, (int, float)) else "-")
     pdf.set_xy(155, y + 9)
-    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_font(FONT, "B", 11)
     pdf.cell(40, 8, _safe(trend.get("trend") or detail.get("current_trend") or "-"))
     pdf.set_xy(15, y + 25)
 
     if exp.get("recommendation"):
-        pdf.set_font("Helvetica", "I", 9.5)
+        pdf.set_font(FONT, "I", 9.5)
         pdf.set_text_color(*DARK)
         pdf.multi_cell(0, 5, _safe("Recommendation: " + exp["recommendation"]),
                        new_x=XPos.LMARGIN, new_y=YPos.NEXT)
@@ -197,7 +204,7 @@ def build_employee_report(detail: Dict[str, Any], business_name: str) -> bytes:
     if history:
         pdf.section("Monthly scores")
         pdf.score_bars(history)
-        pdf.table(
+        pdf.data_table(
             ["Month", "Score", "Attendance", "Change", "Role"],
             [
                 [
@@ -216,7 +223,7 @@ def build_employee_report(detail: Dict[str, Any], business_name: str) -> bytes:
     decisions = detail.get("decisions") or []
     pdf.section("Decision log")
     if decisions:
-        pdf.table(
+        pdf.data_table(
             ["Date", "System said", "Owner decided", "Reason"],
             [
                 [

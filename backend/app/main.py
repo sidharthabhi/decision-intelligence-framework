@@ -22,8 +22,9 @@ app = FastAPI(
     title="Decision Intelligence Framework API",
     description="Employee Performance Evaluation System for SMEs",
     version=__version__,
-    # interactive docs stay on in dev, off in production
-    docs_url=None if settings.ENVIRONMENT == "production" else "/docs",
+    # interactive docs and the OpenAPI schema stay on in dev, off in production
+    docs_url=None if settings.is_production else "/docs",
+    openapi_url=None if settings.is_production else "/openapi.json",
     redoc_url=None,
 )
 

@@ -206,8 +206,12 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
   const [downloading, setDownloading] = useState(false)
 
   const reload = async () => {
-    const r = await employeeApi.get(emp.employee_id)
-    setEmp(r.data)
+    try {
+      const r = await employeeApi.get(emp.employee_id)
+      setEmp(r.data)
+    } catch {
+      toast.error('Could not refresh employee details')
+    }
   }
 
   const handleDownloadReport = async () => {

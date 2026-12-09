@@ -18,6 +18,7 @@ from app.services.report import build_employee_report
 from app.services.suggestion import get_auto_note
 from app.services.weights import get_roles
 from app.utils.dependencies import get_current_business, get_current_user
+from app.utils.http import attachment
 
 router = APIRouter(prefix="/api/v1/employees", tags=["Employees"])
 
@@ -261,11 +262,10 @@ def employee_report(
     """Download a one-page PDF performance report for this employee."""
     emp = _get_emp_or_404(employee_id, current_business, db)
     pdf = build_employee_report(_build_detail(emp, db), current_business.business_name)
-    filename = f"{emp.employee_id}_performance_report.pdf"
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=attachment(f"{emp.employee_id}_performance_report.pdf"),
     )
 
 

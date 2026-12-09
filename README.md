@@ -15,10 +15,10 @@ An employee performance evaluation system for small and medium businesses. Owner
 | | |
 |---|---|
 | **7 business types, 30 roles** | Petrol bunk, retail store, electronics showroom, pharmacy, mall management, warehouse, small office. Each role has its own metrics, weights and red-flag rules. |
-| **Excel in, analysis out** | Download a template generated for your business, fill one sheet per role, upload. A 7-stage pipeline validates every row, upserts employees, scores them and saves the results. |
+| **Excel in, analysis out** | Download a template generated for your business, fill one sheet per role, upload. A 7-stage pipeline validates every row, upserts employees, scores them and saves the results. Months can be uploaded out of order; back-filling an earlier month re-analyses the months after it. |
 | **Weighted scoring** | Each role's metrics are converted to 0–100 and combined with role-specific weights (all in [`weights.py`](backend/app/services/weights.py)). |
 | **Zero-tolerance rules** | Some violations override everything. For example, one pharmacist prescription error or one forklift safety violation sets the score to 0 and forces *Under Review*. |
-| **Trend analysis** | Least-squares slope over the monthly history, with a volatility check, gives *Improving*, *Stable* or *Declining*. It is written in pure Python, with no numpy. |
+| **Trend analysis** | Least-squares slope over the monthly history, with a volatility check, gives *Improving*, *Stable* or *Declining*, or *Insufficient Data* when there are fewer than 3 months or the scores swing too much. It is written in pure Python, with no numpy. |
 | **Confidence score** | Starts at 100% and loses points for short history, missing metrics, high volatility and red flags. The floor is 30%, and the breakdown is shown to the user. |
 | **Decision log** *(v2.1)* | The owner records the final decision next to the system's suggestion. If they go against it, a reason is required. The log shows how often owners override the system. |
 | **PDF reports** *(v2.1)* | A one-page performance report per employee: suggestion, reasoning, monthly scores, decision history. |
@@ -57,7 +57,7 @@ Any red flag or zero-tolerance violation means **Under Review**, whatever the sc
 |---|---|
 | Backend | Python 3.12 · FastAPI · SQLAlchemy 2.1 · PostgreSQL 16 (JSONB) · Alembic · PyJWT + bcrypt · openpyxl · fpdf2 |
 | Frontend | React 19 · Vite 8 · Tailwind CSS 3 · Chart.js · Axios · React Router 7 |
-| Quality | pytest (79 tests, unit + API against Postgres) · Ruff · ESLint · GitHub Actions |
+| Quality | pytest (86 tests, unit + API against Postgres) · Ruff · ESLint · GitHub Actions |
 | Run / deploy | Docker Compose · nginx · Render blueprint |
 
 ```
@@ -130,7 +130,7 @@ Free Render services sleep when idle, so the first request after a while takes a
 
 ## API
 
-Interactive docs at `/docs` when `ENVIRONMENT` is not `production`. Every endpoint below needs a bearer token except signup, login and refresh.
+Interactive docs at `/docs` when `ENVIRONMENT` is not `production` (in production, `/docs` and `/openapi.json` are switched off). Every endpoint below needs a bearer token except signup, login and refresh.
 
 | | |
 |---|---|
@@ -151,12 +151,14 @@ Interactive docs at `/docs` when `ENVIRONMENT` is not `production`. Every endpoi
 - **Production:** Alembic migrations, Docker Compose, GitHub Actions CI, config checked at startup (the default secret key is refused in production), CORS from env, `/health` checks the database, request logging, security headers.
 - **Fixes:**
   - The team trend chart showed the *oldest* 12 months instead of the latest 12.
-  - Back-filling an earlier month used later months to compute its trend.
-  - Re-uploading a month counted absent employees as missing twice.
+  - Back-filling an earlier month used later months to compute its trend, and later months were not re-analysed. Back-fills also reactivated employees who had left.
+  - Re-uploading a month counted absent employees as missing twice. Missing-month counts are now recomputed from the data, so a corrected file fixes them, and an overwrite replaces the whole month.
+  - Uploads lost rows from Excel files whose sheet-size tag was wrong (some exporters write a bad one).
   - The "sales below 60% of target" red flag never fired.
   - The volatility rule stopped employees with about 4 months of data from getting a Hike.
   - Employee lists and the dashboard ran 2–3 queries per employee; they now run a fixed handful.
   - Uploads were rejected for years after 2030.
+  - PDF and template downloads could break on quotes or non-ASCII names; reports use a Unicode font (DejaVu Sans, licence in `backend/app/assets/fonts`).
 
 ### v2.0
 
