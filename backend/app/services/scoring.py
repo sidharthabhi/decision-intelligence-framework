@@ -22,7 +22,7 @@ def _manager_rating(m: Dict) -> float:
 
 def _penalty(m: Dict, col: str, rate: float) -> float:
     val = float(m.get(col, 0) or 0)
-    return max(0.0, 100.0 - val * rate)
+    return min(100.0, max(0.0, 100.0 - val * rate))
 
 
 def _direct(m: Dict, col: str, default: float = 75.0) -> float:
@@ -121,6 +121,10 @@ _HANDLERS: Dict[str, Any] = {
 
 
 def _compute(weight_key: str, metrics: Dict, cfg: Dict) -> float:
+    col = cfg.get("sources", {}).get(weight_key)
+    if col:
+        rate = cfg["penalties"].get(col)      # a count of incidents, else a 0-100 score
+        return round(_penalty(metrics, col, rate) if rate else _direct(metrics, col), 2)
     handler = _HANDLERS.get(weight_key)
     if handler:
         return round(handler(metrics, cfg), 2)

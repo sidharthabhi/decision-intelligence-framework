@@ -313,6 +313,20 @@ def test_counters_work_after_business_type_change(client, owner):
     assert r.json()["summary"]["absent_employees"] == ["EMP011"]
 
 
+def test_recalculate_applies_current_rules_to_stored_months(client, owner):
+    from sqlalchemy import text
+
+    from app.database import engine
+    from scripts.recalculate import main
+    upload(client, owner, [attendant("EMP001")], month=1)
+    before = client.get(f"{API}/employees/EMP001", headers=owner).json()
+    with engine.begin() as c:
+        c.execute(text("UPDATE monthly_performance SET overall_score = 1"))
+        c.execute(text("UPDATE suggestions SET suggestion = 'Under Review'"))
+    main()
+    assert client.get(f"{API}/employees/EMP001", headers=owner).json() == before
+
+
 def test_pdf_handles_long_reasons_and_odd_ids(client, owner):
     upload(client, owner, [attendant('EMP"9', "Ravi ₹ Teja")], month=1)
     client.post(f"{API}/employees/EMP%229/decisions",
