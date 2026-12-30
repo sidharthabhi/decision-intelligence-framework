@@ -45,6 +45,13 @@ def generate_suggestion(
                 "explanation_short":"Exceptional performance with consistent improvement.",
                 "recommendation":   "Strong candidate for salary hike or promotion.",
             }
+        elif trend == "Declining":
+            return {
+                "suggestion":       "Retain",
+                "auto_triggered":   None,
+                "explanation_short":"Still a high score, but it has been falling.",
+                "recommendation":   "Talk to the employee now to find the cause before it drops further.",
+            }
         else:   # Stable | Insufficient Data
             return {
                 "suggestion":       "Retain",

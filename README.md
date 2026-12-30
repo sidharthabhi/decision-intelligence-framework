@@ -57,7 +57,7 @@ Any red flag or zero-tolerance violation means **Under Review**, whatever the sc
 |---|---|
 | Backend | Python 3.12 · FastAPI · SQLAlchemy 2.1 · PostgreSQL 16 (JSONB) · Alembic · PyJWT + bcrypt · openpyxl · fpdf2 |
 | Frontend | React 19 · Vite 8 · Tailwind CSS 3 · Chart.js · Axios · React Router 7 |
-| Quality | pytest (117 tests, unit + API against Postgres) · Ruff · ESLint · GitHub Actions |
+| Quality | pytest (150 tests, unit + API against Postgres) · Ruff · ESLint · GitHub Actions |
 | Run / deploy | Docker Compose · nginx · Render blueprint |
 
 ```
@@ -156,6 +156,10 @@ Interactive docs at `/docs` when `ENVIRONMENT` is not `production` (in productio
 ## Changelog
 
 ### Unreleased
+
+- **Scoring fixes:** in 13 roles, one or two weighted metrics read a column that was not in the Excel template, so everyone got the same fixed score for them. Eight now use the matching column. Six had no column, so the templates of electronics cashier and inventory staff, pharmacy cashier and store manager, and mall housekeeping and maintenance have a new one: download them again. High scorers whose score keeps falling are no longer described as "maintaining excellent standards".
+- **After upgrading:** run `python scripts/recalculate.py` once (or start the API once with `RECALCULATE=true`) to re-score months that are already stored.
+- **Fixed:** the Inactive tab was always empty, so nobody could be reactivated there.
 
 - **Security:** read-only demo role, server-side logout, rate limits, stricter input and upload checks, CSP and HSTS, database closed to the internet, dependency updates. Everyone has to log in again once after upgrading.
 - **Changed:** an Excel file with missing columns, or with unreadable or negative values, is now rejected with a list of the problems. Before, these were scored as if they were perfect or zero.

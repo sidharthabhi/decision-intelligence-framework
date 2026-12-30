@@ -2,7 +2,7 @@
 import pytest
 
 from app.services.confidence import CONFIDENCE_FLOOR, calculate_confidence
-from app.services.scoring import _HANDLERS, calculate_score
+from app.services.scoring import _HANDLERS, _compute, calculate_score
 from app.services.suggestion import generate_suggestion
 from app.services.trend import analyze_trend
 from app.services.weights import BUSINESS_CONFIG, get_roles
@@ -28,6 +28,37 @@ def test_role_config_is_consistent(btype, role):
     derived = {"attendance_pct", "sales_target_pct"}
     for col in cfg["red_flags"]:
         assert col in cfg["columns"] or col in derived, f"red flag '{col}' has no source column"
+
+
+class _Spy(dict):
+    """Metrics dict that records which columns the scoring reads."""
+
+    def __init__(self):
+        super().__init__()
+        self.read = set()
+
+    def get(self, key, default=None):
+        self.read.add(key)
+        return default
+
+
+@pytest.mark.parametrize("btype,role", [(b, r) for b, rs in BUSINESS_CONFIG.items() for r in rs])
+def test_every_weight_reads_a_column_that_is_in_the_template(btype, role):
+    """Regression: 13 roles had a weight whose column was not in their template,
+    so everybody got the same fixed score for it."""
+    cfg = BUSINESS_CONFIG[btype][role]
+    for key in cfg["weights"]:
+        spy = _Spy()
+        _compute(key, spy, cfg)
+        assert spy.read and spy.read <= set(cfg["columns"]), (key, spy.read)
+
+
+def test_damaged_items_lower_a_pickers_score():
+    m = {"days_present": 26, "days_assigned": 26, "manager_rating": 5,
+         "picking_accuracy_pct": 100, "productivity_score": 100, "damaged_items": 0}
+    clean = calculate_score(m, "warehouse", "picker_packer")[0]
+    damaged = calculate_score({**m, "damaged_items": 2}, "warehouse", "picker_packer")[0]
+    assert clean == 100.0 and damaged == 92.5      # 2 × 15 points × 25% weight
 
 
 def test_every_business_type_has_roles():
@@ -126,6 +157,11 @@ def test_confidence_floor():
 ])
 def test_suggestion_matrix(score, trend, expected):
     assert generate_suggestion(score, trend, [], None, 4)["suggestion"] == expected
+
+
+def test_falling_high_score_is_not_praised():
+    s = generate_suggestion(86, "Declining", [], None, 4)
+    assert s["suggestion"] == "Retain" and "falling" in s["explanation_short"]
 
 
 def test_red_flags_override_high_score():

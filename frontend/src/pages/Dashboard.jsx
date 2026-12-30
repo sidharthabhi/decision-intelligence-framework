@@ -102,11 +102,13 @@ export default function Dashboard() {
   const fetchAll = useCallback(async () => {
     setDataLoading(true)
     try {
-      const [empRes, dashRes] = await Promise.all([
+      // the API lists active employees unless asked for another status
+      const [activeRes, inactiveRes, dashRes] = await Promise.all([
         employeeApi.list(),
+        employeeApi.list({ status: 'inactive' }),
         analyticsApi.dashboard(),
       ])
-      setEmployees(empRes.data)
+      setEmployees([...activeRes.data, ...inactiveRes.data])
       setStats(dashRes.data.stats)
       setTeamTrend(dashRes.data.team_trend || [])
       setMissingBanners(dashRes.data.missing_banners || [])

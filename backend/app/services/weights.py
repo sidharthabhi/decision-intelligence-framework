@@ -7,6 +7,8 @@ Each role entry has:
   penalties – metric_key → points deducted per incident from 100
   red_flags – metric_key → {op: "gte"|"lt", threshold: N, zero_tolerance: bool}
   columns  – required Excel columns for this role
+  sources  – (optional) weight_key → column, where this role measures it with a
+             different column than the default in scoring.py
 """
 
 BUSINESS_CONFIG: dict = {
@@ -79,6 +81,9 @@ BUSINESS_CONFIG: dict = {
                 "escalated_issues":        {"op": "gte", "threshold": 3},
                 "major_safety_violations": {"op": "gte", "threshold": 2},
                 "attendance_pct":          {"op": "lt",  "threshold": 75},
+            },
+            "sources": {
+                "safety_compliance": "major_safety_violations",
             },
             "columns": [
                 "employee_id", "name", "role",
@@ -153,6 +158,9 @@ BUSINESS_CONFIG: dict = {
                 "sales_target_pct":    {"op": "lt",  "threshold": 60},
                 "attendance_pct":      {"op": "lt",  "threshold": 70},
             },
+            "sources": {
+                "product_knowledge": "product_knowledge_score",
+            },
             "columns": [
                 "employee_id", "name", "role",
                 "days_present", "days_assigned", "manager_rating",
@@ -196,6 +204,9 @@ BUSINESS_CONFIG: dict = {
                 "dept_sales_pct":  {"op": "lt",  "threshold": 70},
                 "staffing_issues": {"op": "gte", "threshold": 3},
                 "attendance_pct":  {"op": "lt",  "threshold": 75},
+            },
+            "sources": {
+                "problem_resolution": "problem_resolution_score",
             },
             "columns": [
                 "employee_id", "name", "role",
@@ -253,6 +264,7 @@ BUSINESS_CONFIG: dict = {
                 "employee_id", "name", "role",
                 "days_present", "days_assigned", "manager_rating",
                 "cash_mismatch_incidents", "return_errors",
+                "transaction_speed_score",
             ],
         },
         "technical_support": {
@@ -295,10 +307,14 @@ BUSINESS_CONFIG: dict = {
                 "damage_incidents":   {"op": "gte", "threshold": 2},
                 "attendance_pct":     {"op": "lt",  "threshold": 70},
             },
+            "sources": {
+                "inventory_accuracy": "inventory_mistakes",
+            },
             "columns": [
                 "employee_id", "name", "role",
                 "days_present", "days_assigned", "manager_rating",
                 "inventory_mistakes", "damage_incidents",
+                "receiving_accuracy_pct",
             ],
         },
         "store_manager": {
@@ -399,6 +415,7 @@ BUSINESS_CONFIG: dict = {
                 "employee_id", "name", "role",
                 "days_present", "days_assigned", "manager_rating",
                 "billing_errors", "customer_complaints",
+                "transaction_speed_score",
             ],
         },
         "inventory_staff": {
@@ -447,6 +464,7 @@ BUSINESS_CONFIG: dict = {
                 "employee_id", "name", "role",
                 "days_present", "days_assigned", "manager_rating",
                 "prescription_errors", "compliance_issues", "customer_complaints",
+                "team_performance_score",
             ],
         },
     },
@@ -501,6 +519,7 @@ BUSINESS_CONFIG: dict = {
                 "days_present", "days_assigned", "manager_rating",
                 "failed_inspections", "customer_complaints",
                 "cleanliness_score", "task_completion_pct",
+                "resource_management_score",
             ],
         },
         "front_desk_staff": {
@@ -553,6 +572,7 @@ BUSINESS_CONFIG: dict = {
                 "days_present", "days_assigned", "manager_rating",
                 "critical_delays", "rework_incidents",
                 "safety_violations", "work_quality_score",
+                "resource_management_score",
             ],
         },
         "mall_supervisor": {
@@ -571,6 +591,9 @@ BUSINESS_CONFIG: dict = {
                 "major_incidents":      {"op": "gte", "threshold": 2},
                 "escalated_complaints": {"op": "gte", "threshold": 3},
                 "attendance_pct":       {"op": "lt",  "threshold": 75},
+            },
+            "sources": {
+                "customer_satisfaction": "escalated_complaints",
             },
             "columns": [
                 "employee_id", "name", "role",
@@ -623,6 +646,9 @@ BUSINESS_CONFIG: dict = {
                 "damaged_items":        {"op": "gte", "threshold": 3},
                 "attendance_pct":       {"op": "lt",  "threshold": 70},
             },
+            "sources": {
+                "product_care": "damaged_items",
+            },
             "columns": [
                 "employee_id", "name", "role",
                 "days_present", "days_assigned", "manager_rating",
@@ -648,6 +674,9 @@ BUSINESS_CONFIG: dict = {
                 "reporting_errors":        {"op": "gte", "threshold": 2},
                 "attendance_pct":          {"op": "lt",  "threshold": 70},
             },
+            "sources": {
+                "documentation_accuracy": "reporting_errors",
+            },
             "columns": [
                 "employee_id", "name", "role",
                 "days_present", "days_assigned", "manager_rating",
@@ -672,6 +701,9 @@ BUSINESS_CONFIG: dict = {
                 "shipping_errors":            {"op": "gte", "threshold": 2},
                 "documentation_accuracy_pct": {"op": "lt",  "threshold": 90},
                 "attendance_pct":             {"op": "lt",  "threshold": 70},
+            },
+            "sources": {
+                "receiving_accuracy": "receiving_errors",
             },
             "columns": [
                 "employee_id", "name", "role",
