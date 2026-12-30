@@ -120,16 +120,18 @@ ruff check .
 
 ## Deploy (Render, free tier)
 
-1. On Render: **New → Blueprint**, pick this repo. [`render.yaml`](render.yaml) creates the database, the API and the site.
-2. When it asks for values, use the URLs Render shows for the two services:
+1. Create a free project on [Neon](https://neon.com) and copy its connection string. Pick the region closest to your Render services.
+2. On Render: **New → Blueprint**, pick this repo. [`render.yaml`](render.yaml) creates the API and the site.
+3. When it asks for values:
+   - `DATABASE_URL` = the Neon connection string. It contains a password, so never commit it.
    - `CORS_ORIGINS` = the site URL, e.g. `https://dif-web.onrender.com`
    - `VITE_API_URL` = the API URL, e.g. `https://dif-api.onrender.com`
-3. The API runs migrations on every start. `SEED_DEMO=true` loads the demo login so visitors can try it. Set it to `false` for a real business.
-4. If your API address is not `https://dif-api.onrender.com`, change it in the site's `Content-Security-Policy` in `render.yaml`, or the browser will block the API.
+4. The API runs migrations on every start. `SEED_DEMO=true` loads the demo login so visitors can try it. Set it to `false` for a real business.
+5. If your API address is not `https://dif-api.onrender.com`, change it in the site's `Content-Security-Policy` in `render.yaml`, or the browser will block the API.
 
-The database only accepts connections from Render services. To run `pg_dump` from your own computer, add your IP address under the database's access control first.
+**Moving an existing deployment to Neon:** set `DATABASE_URL` on the `dif-api` service to the Neon string first, then merge this change. Tables and demo data are created on start. To keep other data, copy it with `pg_dump` and `pg_restore` before switching.
 
-Free Render services sleep when idle, so the first request after a while takes about a minute. Free Postgres databases expire after 30 days.
+Free Render services sleep when idle, so the first request after a while takes about a minute. Don't keep the API awake with a ping service: its health checks would keep Neon running too and use up the free compute hours.
 
 ## API
 
@@ -157,11 +159,12 @@ Interactive docs at `/docs` when `ENVIRONMENT` is not `production` (in productio
 
 ### Unreleased
 
+- **Database:** the deployment now uses Neon instead of Render's free Postgres, which expires after 30 days.
 - **Scoring fixes:** in 13 roles, one or two weighted metrics read a column that was not in the Excel template, so everyone got the same fixed score for them. Eight now use the matching column. Six had no column, so the templates of electronics cashier and inventory staff, pharmacy cashier and store manager, and mall housekeeping and maintenance have a new one: download them again. High scorers whose score keeps falling are no longer described as "maintaining excellent standards".
 - **After upgrading:** run `python scripts/recalculate.py` once (or start the API once with `RECALCULATE=true`) to re-score months that are already stored.
 - **Fixed:** the Inactive tab was always empty, so nobody could be reactivated there.
 
-- **Security:** read-only demo role, server-side logout, rate limits, stricter input and upload checks, CSP and HSTS, database closed to the internet, dependency updates. Everyone has to log in again once after upgrading.
+- **Security:** read-only demo role, server-side logout, rate limits, stricter input and upload checks, CSP and HSTS, dependency updates. Everyone has to log in again once after upgrading.
 - **Changed:** an Excel file with missing columns, or with unreadable or negative values, is now rejected with a list of the problems. Before, these were scored as if they were perfect or zero.
 - **Fixed:** refreshing during business setup, or opening the site while the API was waking up, logged people out. Changing the business type now also deletes the upload history, as the warning says.
 
