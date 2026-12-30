@@ -1,9 +1,10 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.business import Business
+from app.models.session import RevokedSession
 from app.models.user import User
 from app.utils.security import decode_token
 
@@ -13,6 +14,7 @@ security = HTTPBearer()
 # ── current user ──────────────────────────────────────────────────────────────
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
@@ -34,12 +36,26 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if db.get(RevokedSession, payload["sid"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has ended. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     user = db.query(User).filter(User.id == int(user_id)).first()
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Checked here rather than per route, so a new route can't forget it.
+    if user.role != "owner" and request.method not in ("GET", "HEAD"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is read-only.",
         )
 
     return user

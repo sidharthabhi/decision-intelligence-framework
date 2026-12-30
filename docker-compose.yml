@@ -22,6 +22,7 @@ services:
       DATABASE_URL: postgresql://dif:dif@db:5432/dif
       SECRET_KEY: ${SECRET_KEY:-local-dev-secret-change-me-before-deploying}
       CORS_ORIGINS: http://localhost:8080
+      CLIENT_IP_HEADER: x-real-ip
       SEED_DEMO: "true"
     depends_on:
       db:
@@ -31,7 +32,7 @@ services:
       interval: 5s
       retries: 20
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   frontend:
     build: ./frontend
@@ -39,7 +40,7 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
 
 volumes:
   pgdata:

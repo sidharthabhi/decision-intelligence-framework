@@ -19,7 +19,7 @@ function PageLoader() {
 }
 
 export default function App() {
-  const { loading } = useAuth()
+  const { loading, offline } = useAuth()
 
   // wait for auth to resolve before rendering routes
   // prevents flash of login page when user is already logged in
@@ -30,6 +30,17 @@ export default function App() {
           <div className="spinner spinner-dark" style={{ width: 36, height: 36, borderWidth: 3 }} />
           <p className="text-sm text-slate-500 font-medium">Loading...</p>
         </div>
+      </div>
+    )
+  }
+
+  if (offline) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center gap-4 p-6 text-center">
+        <p className="text-sm text-slate-600 font-medium">
+          The server isn't answering yet. It may be waking up, which takes about a minute.
+        </p>
+        <button onClick={() => window.location.reload()} className="btn btn-primary">Try again</button>
       </div>
     )
   }

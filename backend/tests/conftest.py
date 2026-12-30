@@ -17,6 +17,7 @@ from sqlalchemy import text  # noqa: E402
 
 from app.database import Base, create_all_tables, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.utils import ratelimit  # noqa: E402
 
 PASSWORD = "SecurePass123!"
 
@@ -31,6 +32,7 @@ def _schema():
 
 @pytest.fixture(autouse=True)
 def _clean_tables():
+    ratelimit.reset_all()
     yield
     names = ", ".join(t.name for t in Base.metadata.sorted_tables)
     with engine.begin() as conn:

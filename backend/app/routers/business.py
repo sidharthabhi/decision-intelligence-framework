@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.business import Business
 from app.models.employee import Employee
+from app.models.performance import UploadHistory
 from app.models.user import User
 from app.schemas.business import (
     BusinessChangeType,
@@ -69,9 +70,9 @@ def update_business(
     biz = _get_biz_or_404(current_user.id, db)
 
     if data.business_name:
-        biz.business_name = data.business_name.strip()
+        biz.business_name = data.business_name
     if data.full_name:
-        current_user.full_name = data.full_name.strip()
+        current_user.full_name = data.full_name
 
     db.commit()
     db.refresh(biz)
@@ -90,6 +91,10 @@ def change_business_type(
     # cascade-delete all employees and their children
     db.query(Employee).filter(
         Employee.business_id == biz.id
+    ).delete(synchronize_session=False)
+
+    db.query(UploadHistory).filter(
+        UploadHistory.business_id == biz.id
     ).delete(synchronize_session=False)
 
     biz.business_type = data.new_type

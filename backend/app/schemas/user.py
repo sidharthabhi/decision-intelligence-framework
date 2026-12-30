@@ -2,20 +2,15 @@ import re
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.schemas.common import Name
 
 
 class UserCreate(BaseModel):
-    full_name: str
+    full_name: Name
     email: EmailStr
     password: str
-
-    @field_validator("full_name")
-    @classmethod
-    def name_not_empty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Full name cannot be empty")
-        return v.strip()
 
     @field_validator("password")
     @classmethod
@@ -38,7 +33,7 @@ class UserCreate(BaseModel):
 
 class UserLogin(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=256)
 
 
 class UserResponse(BaseModel):
@@ -46,6 +41,7 @@ class UserResponse(BaseModel):
     full_name:  str
     email:      str
     is_active:  bool
+    role:       str
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -58,8 +54,8 @@ class Token(BaseModel):
 
 
 class TokenRefresh(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(max_length=2000)
 
 
 class UserUpdate(BaseModel):
-    full_name: Optional[str] = None
+    full_name: Optional[Name] = None

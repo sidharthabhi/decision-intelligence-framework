@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -72,6 +75,8 @@ jobs:
             sleep 3
           done
           curl -fs http://localhost:8000/health
+          # nginx starts last and needs a moment
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/
           # the site is served and a deep link falls back to index.html
           curl -fs http://localhost:8080/analytics | grep -q '<div id="root">'
           # log in through nginx's /api proxy with the seeded demo account
