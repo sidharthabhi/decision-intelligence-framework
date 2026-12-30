@@ -1,15 +1,9 @@
 # Render Blueprint — New → Blueprint → pick this repo.
-# Creates: a free Postgres database, the API (Docker), and the React site (static).
+# Creates: the API (Docker) and the React site (static). The database is on Neon.
 # When asked for values:
+#   DATABASE_URL  = the connection string from Neon (Dashboard → Connect)
 #   CORS_ORIGINS  = the site URL,  e.g. https://dif-web.onrender.com
 #   VITE_API_URL  = the API URL,   e.g. https://dif-api.onrender.com
-databases:
-  - name: dif-db
-    plan: free
-    databaseName: dif
-    ipAllowList: []          # only Render services can connect, not the internet
-    user: dif
-
 services:
   - type: web
     name: dif-api
@@ -23,9 +17,7 @@ services:
       - key: ENVIRONMENT
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: dif-db
-          property: connectionString
+        sync: false             # a secret: set it in the Render dashboard
       - key: SECRET_KEY
         generateValue: true
       - key: CLIENT_IP_HEADER   # set by Render's edge; used for rate limiting
