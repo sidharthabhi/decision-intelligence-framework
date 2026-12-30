@@ -4,7 +4,7 @@ of sample performance data so the dashboard has something to show.
 
     cd backend
     python scripts/migrate.py        # create / upgrade tables first
-    python seed.py                   # demo user + business
+    python seed.py                   # demo user (read-only) + business
     python seed.py --with-data       # ...plus 6 months of sample uploads
 
 Safe to run more than once.
@@ -21,6 +21,7 @@ import openpyxl  # noqa: E402
 
 from app.database import SessionLocal  # noqa: E402
 from app.models.business import Business  # noqa: E402
+from app.models.employee import Employee  # noqa: E402
 from app.models.performance import UploadHistory  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.excel import process_upload  # noqa: E402
@@ -113,6 +114,10 @@ def main(with_data: bool) -> None:
             db.refresh(user)
             print(f"✓ Created demo user  →  {DEMO_EMAIL}")
 
+        # its password is public, so visitors must not be able to change anything
+        user.role = "viewer"
+        db.commit()
+
         biz = db.query(Business).filter(Business.user_id == user.id).first()
         if biz:
             print(f"✓ Demo business already exists  →  {biz.business_name} ({biz.business_type})")
@@ -125,9 +130,12 @@ def main(with_data: bool) -> None:
             print(f"✓ Created demo business  →  {biz.business_name}")
 
         if with_data:
-            if db.query(UploadHistory).filter(UploadHistory.business_id == biz.id).count():
+            if db.query(Employee).filter(Employee.business_id == biz.id).count():
                 print("✓ Sample performance data already loaded")
             else:
+                # also repairs a demo that was emptied before it became read-only
+                db.query(UploadHistory).filter(UploadHistory.business_id == biz.id).delete()
+                biz.business_type = "petrol_bunk"
                 rng = random.Random(42)
                 for m, (year, month) in enumerate(_last_six_months()):
                     ok, summary, errors = process_upload(

@@ -149,6 +149,6 @@ def test_passlib_era_hash_still_verifies():
 
 
 def test_token_roundtrip_and_tamper():
-    tok = create_access_token({"sub": "7"})
+    tok = create_access_token({"sub": "7", "sid": "s1"})
     assert decode_token(tok)["sub"] == "7"
     assert decode_token(tok[:-2] + "xx") is None

@@ -33,6 +33,11 @@ api.interceptors.response.use(
         window.location.href = '/login'
       }
     }
+    // field errors arrive as [{ loc, msg }]; pages show `detail` as text
+    const data = error.response?.data
+    if (Array.isArray(data?.detail) && data.detail[0]?.msg) {
+      data.detail = data.detail.map(d => d.msg.replace(/^Value error, /, '')).join('. ')
+    }
     return Promise.reject(error)
   }
 )
@@ -41,7 +46,8 @@ api.interceptors.response.use(
 export const authApi = {
   signup:   (data) => api.post('/auth/signup', data),
   login:    (data) => api.post('/auth/login',  data),
-  logout:   ()     => api.post('/auth/logout'),
+  // the token is passed in because the caller removes it from storage right away
+  logout:   (token) => api.post('/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } }),
   me:       ()     => api.get('/auth/me'),
   updateMe: (data) => api.put('/auth/me', data),
   refresh:  (data) => api.post('/auth/refresh', data),

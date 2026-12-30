@@ -66,7 +66,7 @@ function SkeletonCard() {
 
 // ── main component ─────────────────────────────────────────────
 export default function Dashboard() {
-  const { user, business, logout, refreshBusiness } = useAuth()
+  const { user, business, logout, refreshBusiness, canEdit } = useAuth()
 
   // data state
   const [employees,  setEmployees]  = useState([])
@@ -317,12 +317,14 @@ export default function Dashboard() {
             >
               📁 <span className="hidden sm:inline">History</span>
             </button>
+            {canEdit && (
             <button
               onClick={() => setShowSettings(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-all duration-150"
             >
               ⚙️ <span className="hidden sm:inline">Settings</span>
             </button>
+            )}
             <span className="text-gray-300 hidden sm:block">|</span>
             <span className="text-gray-600 text-xs hidden sm:block">{user?.full_name}</span>
             <button
@@ -353,12 +355,14 @@ export default function Dashboard() {
               </div>
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
+              {canEdit && (
               <button
                 onClick={() => handleMarkInactive(banner.employee_id)}
                 className="text-xs bg-yellow-600 text-white px-3 py-1.5 rounded-lg hover:bg-yellow-700 transition-all duration-150 font-medium"
               >
                 Mark Inactive
               </button>
+              )}
               <button
                 onClick={() => setDismissedBanners(prev => new Set([...prev, banner.employee_id]))}
                 className="text-xs text-yellow-600 hover:text-yellow-800 font-medium transition-colors duration-150"
@@ -373,6 +377,7 @@ export default function Dashboard() {
       <div className="max-w-7xl mx-auto px-4 py-5">
 
         {/* ── UPLOAD SECTION ───────────────────────────────────── */}
+        {canEdit ? (
         <div className="card p-5 mb-5 animate-fade-in">
           <h2 className="text-sm font-bold text-gray-900 mb-4 flex items-center gap-2">
             📤 Upload Performance Data
@@ -445,6 +450,14 @@ export default function Dashboard() {
             </button>
           </div>
         </div>
+        ) : (
+          <div className="card p-5 mb-5 animate-fade-in">
+            <p className="text-sm font-bold text-gray-900 mb-1">Read-only demo</p>
+            <p className="text-sm text-gray-600">
+              You can explore everything here. To upload data or make changes, log out and sign up for your own account.
+            </p>
+          </div>
+        )}
 
         {/* ── STAT CARDS ───────────────────────────────────────── */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5">
@@ -583,12 +596,14 @@ export default function Dashboard() {
                         <p className="text-sm font-semibold text-gray-700">{emp.name}</p>
                         <p className="text-xs text-gray-400 font-mono">{emp.employee_id}</p>
                       </div>
+                      {canEdit && (
                       <button
                         onClick={() => handleReactivate(emp.employee_id)}
                         className="text-xs bg-green-100 text-green-700 px-2.5 py-1.5 rounded-lg hover:bg-green-200 transition-all duration-150 font-medium"
                       >
                         Reactivate
                       </button>
+                      )}
                     </div>
                   ))}
                 </>

@@ -57,7 +57,7 @@ Any red flag or zero-tolerance violation means **Under Review**, whatever the sc
 |---|---|
 | Backend | Python 3.12 · FastAPI · SQLAlchemy 2.1 · PostgreSQL 16 (JSONB) · Alembic · PyJWT + bcrypt · openpyxl · fpdf2 |
 | Frontend | React 19 · Vite 8 · Tailwind CSS 3 · Chart.js · Axios · React Router 7 |
-| Quality | pytest (86 tests, unit + API against Postgres) · Ruff · ESLint · GitHub Actions |
+| Quality | pytest (117 tests, unit + API against Postgres) · Ruff · ESLint · GitHub Actions |
 | Run / deploy | Docker Compose · nginx · Render blueprint |
 
 ```
@@ -85,7 +85,7 @@ frontend/
 docker compose up --build
 ```
 
-Open <http://localhost:8080> and log in with the demo account, **raj@example.com / SecurePass123!**. It comes with six months of sample data for a petrol bunk with eight employees.
+Open <http://localhost:8080> and log in with the demo account, **raj@example.com / SecurePass123!**. It comes with six months of sample data for a petrol bunk with eight employees, and is read-only because its password is public. Sign up for your own account to upload data.
 
 ### Without Docker
 
@@ -125,6 +125,9 @@ ruff check .
    - `CORS_ORIGINS` = the site URL, e.g. `https://dif-web.onrender.com`
    - `VITE_API_URL` = the API URL, e.g. `https://dif-api.onrender.com`
 3. The API runs migrations on every start. `SEED_DEMO=true` loads the demo login so visitors can try it. Set it to `false` for a real business.
+4. If your API address is not `https://dif-api.onrender.com`, change it in the site's `Content-Security-Policy` in `render.yaml`, or the browser will block the API.
+
+The database only accepts connections from Render services. To run `pg_dump` from your own computer, add your IP address under the database's access control first.
 
 Free Render services sleep when idle, so the first request after a while takes about a minute. Free Postgres databases expire after 30 days.
 
@@ -134,7 +137,7 @@ Interactive docs at `/docs` when `ENVIRONMENT` is not `production` (in productio
 
 | | |
 |---|---|
-| `POST /api/v1/auth/signup` · `login` · `refresh` · `GET /me` | Authentication (30-day access token) |
+| `POST /api/v1/auth/signup` · `login` · `refresh` · `GET /me` | Authentication (30-day access token; `POST /logout` ends the session) |
 | `GET/POST/PUT/DELETE /api/v1/business` · `POST /change-type` · `GET /roles` | Business setup |
 | `GET /api/v1/upload/template?month=&year=` · `POST /api/v1/upload` · `GET /history` | Excel template, upload, upload history |
 | `GET/POST /api/v1/employees` · `GET/PUT /{id}` · `POST /{id}/inactive` · `/reactivate` | Employees |
@@ -142,7 +145,21 @@ Interactive docs at `/docs` when `ENVIRONMENT` is not `production` (in productio
 | `GET /api/v1/analytics/dashboard` · `/team` · `/decisions` · `/employee/{id}/history` | Analytics |
 | `GET /health` | Liveness and database check |
 
+## Security
+
+- **Access:** every endpoint except signup, login and refresh needs a token, and each query is limited to the caller's own business. Users have a role: `owner` can change data, `viewer` is read-only. `tests/test_security.py` checks both on every route.
+- **Sessions:** bcrypt password hashes; logging out ends the session on the server.
+- **Limits:** rate limits on login, signup, uploads, PDF reports and the API as a whole. Counters are in memory, so use one API process. Behind a proxy, set `CLIENT_IP_HEADER` to a header that the proxy always overwrites.
+- **Input:** length and character checks on all text, strict checks on every Excel cell and header, and caps on file size, unpacked size and rows.
+- **Not included:** password reset and email verification (both need an email service).
+
 ## Changelog
+
+### Unreleased
+
+- **Security:** read-only demo role, server-side logout, rate limits, stricter input and upload checks, CSP and HSTS, database closed to the internet, dependency updates. Everyone has to log in again once after upgrading.
+- **Changed:** an Excel file with missing columns, or with unreadable or negative values, is now rejected with a list of the problems. Before, these were scored as if they were perfect or zero.
+- **Fixed:** refreshing during business setup, or opening the site while the API was waking up, logged people out. Changing the business type now also deletes the upload history, as the warning says.
 
 ### v2.1
 

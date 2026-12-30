@@ -6,6 +6,7 @@ can still log in.
 """
 from datetime import UTC, datetime, timedelta
 from typing import Optional
+from uuid import uuid4
 
 import bcrypt
 import jwt
@@ -34,12 +35,27 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+# Checked when the email is unknown, so that a login takes equally long either
+# way and the response time doesn't reveal who has an account.
+DUMMY_HASH = get_password_hash(uuid4().hex)
+
+
 # ── tokens ────────────────────────────────────────────────────────────────────
 
 def _create_token(data: dict, expires: timedelta, token_type: str) -> str:
     now = datetime.now(UTC)
     payload = {**data, "iat": now, "exp": now + expires, "type": token_type}
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def create_token_pair(user_id: int, sid: Optional[str] = None) -> dict:
+    """Access + refresh token of one login. Both carry the same session id, so
+    logging out ends both."""
+    data = {"sub": str(user_id), "sid": sid or uuid4().hex}
+    return {
+        "access_token":  create_access_token(data),
+        "refresh_token": create_refresh_token(data),
+    }
 
 
 def create_access_token(data: dict) -> str:
@@ -56,6 +72,11 @@ def create_refresh_token(data: dict) -> str:
 
 def decode_token(token: str) -> Optional[dict]:
     try:
-        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        return jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"require": ["exp", "sub", "sid", "type"]},
+        )
     except jwt.PyJWTError:
         return None

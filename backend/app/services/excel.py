@@ -9,6 +9,9 @@ Stage 6  — scoring pipeline (score → trend → confidence → suggestion)
 Stage 7  — save upload history + commit
 """
 import io
+import math
+import re
+import zipfile
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -36,15 +39,20 @@ MONTH_LABELS = {
 
 # ── validation helpers ────────────────────────────────────────────────────────
 
-def _coerce(val: Any, default: Optional[float] = 0.0) -> Optional[float]:
-    """Safely convert any cell value to float."""
-    if val is None:
-        return default
+MAX_UNZIPPED_MB = 50       # an .xlsx is a zip; a tiny one can unpack to gigabytes
+MAX_ROWS        = 5000     # per sheet
+MAX_COLS        = 100
+MAX_METRIC      = 1e9
+MAX_ERRORS      = 50       # shown to the user
+
+
+def _number(val: Any) -> Optional[float]:
+    """Cell value → finite float, or None if it isn't one."""
     try:
         f = float(str(val).strip())
     except (ValueError, TypeError):
-        return default
-    return default if f != f else f   # NaN guard
+        return None
+    return f if math.isfinite(f) else None
 
 
 def _text(val: Any) -> str:
@@ -61,7 +69,7 @@ def _read_sheet(ws) -> List[Tuple[int, Dict[str, Any]]]:
     # read-only mode trusts the file's <dimension> tag, which some exporters
     # write wrongly; without this, rows or columns are silently dropped
     ws.reset_dimensions()
-    rows = ws.iter_rows(values_only=True)
+    rows = ws.iter_rows(max_row=MAX_ROWS + 2, max_col=MAX_COLS, values_only=True)
     header_row = next(rows, None)
     if not header_row:
         return []
@@ -70,6 +78,8 @@ def _read_sheet(ws) -> List[Tuple[int, Dict[str, Any]]]:
     for offset, values in enumerate(rows, start=2):
         if values is None or all(v is None or _text(v) == "" for v in values):
             continue
+        if offset > MAX_ROWS + 1:
+            raise ValueError(f"more than {MAX_ROWS} rows")
         out.append((offset, {h: v for h, v in zip(headers, values, strict=False) if h}))
     return out
 
@@ -81,10 +91,18 @@ def _validate_file(file_bytes: bytes, filename: str, max_mb: int) -> List[str]:
         return errors
     if len(file_bytes) > max_mb * 1024 * 1024:
         errors.append(f"File too large (max {max_mb} MB).")
+        return errors
+    try:
+        with zipfile.ZipFile(io.BytesIO(file_bytes)) as z:
+            unzipped = sum(i.file_size for i in z.infolist())
+    except zipfile.BadZipFile:
+        return ["This is not a valid Excel file."]
+    if unzipped > MAX_UNZIPPED_MB * 1024 * 1024:
+        errors.append("The Excel file contains too much data.")
     return errors
 
 
-def _validate_row(row: Dict, row_num: int) -> Tuple[bool, List[str]]:
+def _validate_row(row: Dict, row_num: int, metric_cols: List[str]) -> List[str]:
     errors: List[str] = []
 
     emp_id = _text(row.get("employee_id"))
@@ -94,10 +112,16 @@ def _validate_row(row: Dict, row_num: int) -> Tuple[bool, List[str]]:
         errors.append(f"Row {row_num}: employee_id is empty.")
     if not name:
         errors.append(f"Row {row_num}: name is empty.")
+    if len(emp_id) > 50:
+        errors.append(f"Row {row_num}: employee_id is longer than 50 characters.")
+    if len(name) > 200:
+        errors.append(f"Row {row_num}: name is longer than 200 characters.")
 
-    try:
-        dp = int(_coerce(row.get("days_present", 0)))
-        da = int(_coerce(row.get("days_assigned", 1)))
+    dp, da = _number(row.get("days_present")), _number(row.get("days_assigned"))
+    if dp is None or da is None:
+        errors.append(f"Row {row_num}: days_present / days_assigned must be numbers.")
+    else:
+        dp, da = int(dp), int(da)
         if not (0 <= dp <= 31):
             errors.append(f"Row {row_num}: days_present must be 0-31 (got {dp}).")
         if not (1 <= da <= 31):
@@ -106,14 +130,21 @@ def _validate_row(row: Dict, row_num: int) -> Tuple[bool, List[str]]:
             errors.append(
                 f"Row {row_num}: days_present ({dp}) cannot exceed days_assigned ({da})."
             )
-    except Exception:
-        errors.append(f"Row {row_num}: days_present / days_assigned must be numbers.")
 
-    mr = _coerce(row.get("manager_rating"), default=-1.0)
-    if not (1.0 <= mr <= 5.0):
-        errors.append(f"Row {row_num}: manager_rating must be 1-5 (got {mr}).")
+    mr = _number(row.get("manager_rating"))
+    if mr is None or not (1.0 <= mr <= 5.0):
+        errors.append(f"Row {row_num}: manager_rating must be a number from 1 to 5.")
 
-    return len(errors) == 0, errors
+    # A blank cell is allowed and lowers the confidence. Anything else must be
+    # a real count or score: unreadable or negative values used to raise it.
+    for col in metric_cols:
+        if _text(row.get(col)) == "":
+            continue
+        value = _number(row.get(col))
+        if value is None or not (0 <= value <= MAX_METRIC):
+            errors.append(f"Row {row_num}: {col} must be a number that is 0 or more.")
+
+    return errors
 
 
 # ── main upload pipeline ──────────────────────────────────────────────────────
@@ -146,8 +177,8 @@ def process_upload(
     # ── Stage 2: parse Excel ──────────────────────────────────────────────────
     try:
         wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
-    except Exception as e:
-        return False, {}, [f"Cannot read Excel file: {e}"]
+    except Exception:
+        return False, {}, ["This Excel file could not be read."]
 
     valid_roles = get_roles(business_type)
     role_sheets = [s for s in wb.sheetnames if s.lower() != "instructions"]
@@ -184,15 +215,25 @@ def process_upload(
 
         try:
             sheet_rows = _read_sheet(wb[sheet_name])
-        except Exception as e:
-            global_errors.append(f"Sheet '{sheet_name}': cannot read — {e}")
+        except ValueError as e:
+            global_errors.append(f"Sheet '{sheet_name}': {e}.")
+            continue
+        except Exception:
+            global_errors.append(f"Sheet '{sheet_name}' could not be read.")
             continue
 
         expected_cols = get_expected_columns(business_type, role_key)
+        metric_cols   = [c for c in expected_cols if c not in skip_cols]
+
+        # a misspelt header would otherwise hide a whole metric, violations included
+        if sheet_rows:
+            missing = [c for c in expected_cols if c != "role" and c not in sheet_rows[0][1]]
+            if missing:
+                global_errors.append(f"Sheet '{sheet_name}' is missing columns: {', '.join(missing)}.")
 
         for row_num, row_dict in sheet_rows:
-            ok, errs = _validate_row(row_dict, row_num)
-            if not ok:
+            errs = _validate_row(row_dict, row_num, metric_cols)
+            if errs:
                 global_errors.extend(f"Sheet '{sheet_name}' — {e}" for e in errs)
                 continue
 
@@ -209,9 +250,9 @@ def process_upload(
             seen_ids[emp_id] = row_num
 
             # build clean metrics dict
-            dp  = int(_coerce(row_dict.get("days_present",  0)))
-            da  = int(_coerce(row_dict.get("days_assigned", 1)))
-            mr  = _coerce(row_dict.get("manager_rating", 3.0))
+            dp  = int(_number(row_dict["days_present"]))
+            da  = int(_number(row_dict["days_assigned"]))
+            mr  = _number(row_dict["manager_rating"])
             att = round((dp / da) * 100, 2) if da > 0 else 0.0
 
             metrics: Dict[str, Any] = {
@@ -221,11 +262,8 @@ def process_upload(
                 "attendance_pct": att,
             }
 
-            for col in expected_cols:
-                if col in skip_cols:
-                    continue
-                raw_val = row_dict.get(col)
-                metrics[col] = None if _text(raw_val) == "" else _coerce(raw_val, default=None)
+            for col in metric_cols:
+                metrics[col] = _number(row_dict.get(col))
 
             upload_rows.append({
                 "employee_id": emp_id,
@@ -237,7 +275,7 @@ def process_upload(
     wb.close()
 
     if global_errors:
-        return False, {}, global_errors
+        return False, {}, global_errors[:MAX_ERRORS]
 
     if not upload_rows:
         return False, {}, ["No valid employee rows found in the file."]
@@ -379,7 +417,7 @@ def process_upload(
         business_id=business_id,
         month=month_str,
         year=year,
-        filename=filename,
+        filename=re.sub(r"[\x00-\x1f]", "", filename)[:300],
         employees_processed=summary["total_processed"],
         new_employees=len(summary["new_employees"]),
         absent_employees=len(summary["absent_employees"]),

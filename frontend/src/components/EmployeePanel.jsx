@@ -7,6 +7,7 @@ import {
   Filler, Tooltip, Legend,
 } from 'chart.js'
 import { employeeApi, saveBlob } from '../services/api.js'
+import { useAuth } from '../context/AuthContext.jsx'
 import { toast } from './Toast.jsx'
 
 ChartJS.register(
@@ -70,6 +71,7 @@ function ConfidenceBar({ value }) {
 // The system only advises. This records what the owner actually decided,
 // and asks for a reason whenever they go against the suggestion.
 function DecisionLog({ emp, onSaved }) {
+  const { canEdit } = useAuth()
   const systemSug = emp.current_suggestion
   const options   = emp.decision_options || ['Hike', 'Retain', 'Under Review']
   const [open,    setOpen]    = useState(false)
@@ -106,7 +108,7 @@ function DecisionLog({ emp, onSaved }) {
         <p className="text-sm font-semibold text-gray-900">
           Decision Log ({decisions.length})
         </p>
-        {!open && (
+        {canEdit && !open && (
           <button onClick={() => setOpen(true)} className="btn btn-primary text-xs px-3 py-1.5">
             ✍️ Record Decision
           </button>
@@ -194,6 +196,7 @@ function DecisionLog({ emp, onSaved }) {
 
 // ── main component ────────────────────────────────────────────
 export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
+  const { canEdit } = useAuth()
   const [emp,       setEmp]       = useState(null)
   const [loading,   setLoading]   = useState(true)
   const [noteText,  setNoteText]  = useState('')
@@ -620,12 +623,14 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
                   <p className="text-sm font-semibold text-gray-900">
                     Owner Notes ({emp.owner_notes?.length || 0})
                   </p>
+                  {canEdit && (
                   <button
                     onClick={() => setShowNoteForm(!showNoteForm)}
                     className="btn btn-primary text-xs px-3 py-1.5"
                   >
                     ➕ Add Note
                   </button>
+                  )}
                 </div>
 
                 {showNoteForm && (
@@ -663,12 +668,14 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
                             })}
                           </p>
                         </div>
+                        {canEdit && (
                         <button
                           onClick={() => handleDeleteNote(n.id)}
                           className="text-gray-300 hover:text-red-500 transition-colors duration-150 text-sm flex-shrink-0"
                         >
                           ✕
                         </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -682,12 +689,14 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
         {/* ── footer actions ──────────────────────────────────── */}
         {!loading && emp && (
           <div className="p-4 border-t border-gray-100 bg-white flex gap-3">
+            {canEdit && (
             <button
               onClick={() => setEditMode(true)}
               className="btn btn-secondary flex-1"
             >
               ✏️ Edit
             </button>
+            )}
             <button
               onClick={handleDownloadReport}
               disabled={downloading}
@@ -695,7 +704,7 @@ export default function EmployeePanel({ employeeId, onClose, onUpdate }) {
             >
               {downloading ? <span className="spinner spinner-dark" style={{ width: 14, height: 14 }} /> : '📄'} PDF Report
             </button>
-            {emp.status === 'active' && (
+            {canEdit && emp.status === 'active' && (
               <button
                 onClick={handleMarkInactive}
                 className="btn btn-danger flex-1"

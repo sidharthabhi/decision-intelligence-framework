@@ -1,7 +1,7 @@
 import io
 from datetime import date
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,7 @@ from app.models.performance import UploadHistory
 from app.services.excel import generate_template, process_upload
 from app.utils.dependencies import get_current_business
 from app.utils.http import attachment
+from app.utils.ratelimit import upload_limit
 
 router = APIRouter(prefix="/api/v1/upload", tags=["Upload"])
 
@@ -22,8 +23,9 @@ MONTH_LABELS = {
 }
 
 
-@router.post("")
-async def upload_performance(
+# a plain def: parsing runs in a worker thread, so one upload can't freeze the API
+@router.post("", dependencies=[Depends(upload_limit.by_ip)])
+def upload_performance(
     file:     UploadFile = File(...),
     month:    int        = Form(...),
     year:     int        = Form(...),
@@ -42,7 +44,7 @@ async def upload_performance(
 
     # read at most one byte past the limit so a huge file can't fill memory
     limit = settings.MAX_UPLOAD_MB * 1024 * 1024
-    file_bytes = await file.read(limit + 1)
+    file_bytes = file.file.read(limit + 1)
     if len(file_bytes) > limit:
         raise HTTPException(status_code=413, detail=f"File too large (max {settings.MAX_UPLOAD_MB} MB)")
 
@@ -106,7 +108,7 @@ async def upload_performance(
 @router.get("/template")
 def download_template(
     month: int,
-    year:  int,
+    year:  int = Query(ge=2000, le=2100),
     current_business: Business = Depends(get_current_business),
     db: Session = Depends(get_db),
 ):

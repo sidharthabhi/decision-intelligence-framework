@@ -18,4 +18,4 @@ ENV PORT=8000
 EXPOSE 8000
 
 # migrate, then serve. SEED_DEMO=true also loads the demo login + sample data.
-CMD ["sh", "-c", "python scripts/migrate.py && if [ \"$SEED_DEMO\" = \"true\" ]; then python seed.py --with-data; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "python scripts/migrate.py && if [ \"$SEED_DEMO\" = \"true\" ]; then python seed.py --with-data; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]

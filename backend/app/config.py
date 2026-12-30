@@ -1,7 +1,7 @@
 from functools import cached_property
-from typing import List
+from typing import List, Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_SECRET = "change-this-to-a-random-64-char-string-in-production"
@@ -10,24 +10,31 @@ DEFAULT_SECRET = "change-this-to-a-random-64-char-string-in-production"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # "development" | "production" | "test"
-    ENVIRONMENT: str = "development"
+    ENVIRONMENT: Literal["development", "production", "test"] = "development"
 
     DATABASE_URL: str
     SECRET_KEY: str = DEFAULT_SECRET
-    ALGORITHM: str = "HS256"
+    ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200      # 30 days
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # comma-separated list of allowed frontend origins
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 
+    # Header in which the proxy in front of the API puts the caller's address,
+    # e.g. "cf-connecting-ip" on Render. Only set one your proxy overwrites.
+    CLIENT_IP_HEADER: str = ""
+
     MAX_UPLOAD_MB: int = 5
     LOG_LEVEL: str = "INFO"
 
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def _clean_environment(cls, v: str) -> str:
+        return v.strip().lower()
+
     @model_validator(mode="after")
     def _check_production_secrets(self) -> "Settings":
-        self.ENVIRONMENT = self.ENVIRONMENT.strip().lower()
         if self.is_production:
             if self.SECRET_KEY == DEFAULT_SECRET or len(self.SECRET_KEY) < 32:
                 raise ValueError(

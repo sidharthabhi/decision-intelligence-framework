@@ -8,6 +8,7 @@ export function AuthProvider({ children }) {
   const [user,     setUser]     = useState(null)
   const [business, setBusiness] = useState(null)
   const [loading,  setLoading]  = useState(true)  // true until auth resolves
+  const [offline,  setOffline]  = useState(false) // server unreachable on first load
 
   // ── resolve auth on first load ───────────────────────────────
   // reads token from storage and fetches user + business
@@ -22,19 +23,23 @@ useEffect(() => {
     return
   }
 
-  Promise.all([authApi.me(), businessApi.get()])
+  // 404 = signed up but no business yet, which is a valid login
+  const loadBusiness = businessApi.get().catch(err => {
+    if (err.response?.status === 404) return { data: null }
+    throw err
+  })
+
+  Promise.all([authApi.me(), loadBusiness])
     .then(([userRes, bizRes]) => {
       setUser(userRes.data)
       setBusiness(bizRes.data)
-      setLoading(false)        // ← moved inside .then()
     })
-    .catch(() => {
-      localStorage.removeItem('token')
-      sessionStorage.removeItem('token')
-      setUser(null)
-      setBusiness(null)
-      setLoading(false)        // ← moved inside .catch()
+    .catch(err => {
+      // api.js already dropped the token on 401; any other failure (server
+      // waking up, network) must not end the session
+      if (err.response?.status !== 401) setOffline(true)
     })
+    .finally(() => setLoading(false))
 }, [])
 
   // ── login ────────────────────────────────────────────────────
@@ -79,6 +84,8 @@ useEffect(() => {
 
   // ── logout ───────────────────────────────────────────────────
   const logout = useCallback(() => {
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token')
+    if (token) authApi.logout(token).catch(() => {})   // ends the session on the server
     localStorage.removeItem('token')
     sessionStorage.removeItem('token')
     setUser(null)
@@ -107,6 +114,8 @@ useEffect(() => {
     user,
     business,
     loading,
+    offline,
+    canEdit: user?.role === 'owner',   // display only, the API enforces it
     login,
     signup,
     logout,

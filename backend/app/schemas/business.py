@@ -3,6 +3,8 @@ from typing import Optional
 
 from pydantic import BaseModel, field_validator
 
+from app.schemas.common import BizName, Name
+
 VALID_BUSINESS_TYPES = [
     "petrol_bunk",
     "retail_store",
@@ -17,16 +19,9 @@ VALID_EMP_COUNTS = ["1-10", "11-25", "26-50", "51+"]
 
 
 class BusinessCreate(BaseModel):
-    business_name:           str
+    business_name:           BizName
     business_type:           str
     employee_count_estimate: Optional[str] = None
-
-    @field_validator("business_name")
-    @classmethod
-    def name_not_empty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Business name cannot be empty")
-        return v.strip()
 
     @field_validator("business_type")
     @classmethod
@@ -48,8 +43,8 @@ class BusinessCreate(BaseModel):
 
 
 class BusinessUpdate(BaseModel):
-    business_name: Optional[str] = None
-    full_name:     Optional[str] = None   # also updates owner's full_name
+    business_name: Optional[BizName] = None
+    full_name:     Optional[Name] = None   # also updates owner's full_name
 
 
 class BusinessChangeType(BaseModel):

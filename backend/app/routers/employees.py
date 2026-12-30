@@ -19,6 +19,7 @@ from app.services.suggestion import get_auto_note
 from app.services.weights import get_roles
 from app.utils.dependencies import get_current_business, get_current_user
 from app.utils.http import attachment
+from app.utils.ratelimit import report_limit
 
 router = APIRouter(prefix="/api/v1/employees", tags=["Employees"])
 
@@ -253,6 +254,7 @@ def get_employee(
     "/{employee_id}/report.pdf",
     response_class=Response,
     responses={200: {"content": {"application/pdf": {}}}},
+    dependencies=[Depends(report_limit.by_ip)],
 )
 def employee_report(
     employee_id: str,
@@ -280,8 +282,8 @@ def update_employee(
 ):
     emp = _get_emp_or_404(employee_id, current_business, db)
 
-    if data.name and data.name.strip():
-        emp.name = data.name.strip()
+    if data.name:
+        emp.name = data.name
     if data.role:
         valid_roles = get_roles(current_business.business_type)
         if data.role not in valid_roles:
